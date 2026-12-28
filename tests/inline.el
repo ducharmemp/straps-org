@@ -1,0 +1,30 @@
+;;; -*- lexical-binding: t; -*-
+(require 'org)
+(require 'org-element)
+(defvar straps-objects
+  '((strike-through . "strike") (radio-target . "radio") (statistics-cookie . "cookie") (footnote-reference . "footnote") (line-break . "break")
+    (latex-fragment . "latex") (entity . "entity") (inline-src-block . "source") (inline-babel-call . "call") (export-snippet . "snippet")))
+(defun straps-objects-walk (nodes depth)
+  (dolist (node nodes)
+    (let ((type (org-element-type node)))
+      (unless (memq type '(plain-text nil))
+        (let* ((begin (org-element-property :begin node))
+               (end (- (org-element-property :end node) (org-element-property :post-blank node)))
+               (raw (buffer-substring-no-properties begin end))
+               (name (if (and (eq type 'latex-fragment) (string-match-p "\\`\\\\[a-zA-Z]" raw)) "command"
+                       (or (cdr (assq type straps-objects)) (symbol-name type)))))
+          (princ (format "%d %s %s%s\n" depth name (replace-regexp-in-string "[ \t]*\n" "|" raw)
+                         (if (eq type 'link) (concat " " (org-element-property :type node)) ""))))
+        (unless (eq type 'citation) (straps-objects-walk (org-element-contents node) (1+ depth)))))))
+(let ((coding-system-for-read 'utf-8) (coding-system-for-write 'utf-8) (dir (getenv "STRAPS_ORG_COMPARE")))
+  (dolist (file (directory-files dir t "\\.inline\\'"))
+    (let ((texts (with-temp-buffer (insert-file-contents file) (split-string (buffer-string) "\n%%\n" t))))
+      (with-temp-buffer
+        (let ((org-inhibit-startup t)) (org-mode))
+        (let ((result (with-output-to-string
+                        (dolist (text texts)
+                          (erase-buffer)
+                          (insert text)
+                          (princ "%%\n")
+                          (straps-objects-walk (org-element--parse-objects (point-min) (point-max) nil (org-element-restriction 'paragraph)) 0)))))
+          (with-temp-file (concat file ".emacs") (insert result)))))))

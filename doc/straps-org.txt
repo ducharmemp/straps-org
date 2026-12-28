@@ -1,0 +1,2507 @@
+*straps-org.txt*  Org files for Neovim and Straps
+
+                                                                  *straps-org*
+Write and plan in Org files, and give headings to agents. An extension for
+Straps (|straps|) that also runs without it. License: MIT.
+
+==============================================================================
+CONTENTS                                                 *straps-org-contents*
+
+  1. Introduction ................................ |straps-org-intro|
+  2. Requirements ................................ |straps-org-requirements|
+  3. Installation ................................ |straps-org-install|
+  4. First steps ................................. |straps-org-first-steps|
+  5. Options ..................................... |straps-org-options|
+  6. Commands .................................... |straps-org-commands|
+  7. Keys ........................................ |straps-org-keys|
+  8. Settings in a file .......................... |straps-org-file-settings|
+  9. Agenda and searches ......................... |straps-org-agenda|
+  10. Dates ...................................... |straps-org-dates|
+  11. Capture .................................... |straps-org-capture|
+  12. Clock ...................................... |straps-org-clock|
+  13. Table formulas ............................. |straps-org-formulas|
+  14. Column view ................................ |straps-org-column-view|
+  15. Links ...................................... |straps-org-links|
+  16. Source blocks .............................. |straps-org-source|
+  17. Export ..................................... |straps-org-export|
+  18. Reminders .................................. |straps-org-reminders|
+  19. Completion and language server ............. |straps-org-completion|
+  20. Agents ..................................... |straps-org-agents|
+  21. Limits for agents .......................... |straps-org-agent-limits|
+  22. Tools for agents ........................... |straps-org-tools|
+  23. Lua functions .............................. |straps-org-api|
+  24. Events ..................................... |straps-org-events|
+  25. Highlight groups ........................... |straps-org-highlights|
+  26. Coming from orgmode.nvim ................... |straps-org-orgmode|
+  27. Data and privacy ........................... |straps-org-data|
+  28. Health check ............................... |straps-org-health|
+  29. Known limits ............................... |straps-org-limits|
+
+==============================================================================
+1. INTRODUCTION                                             *straps-org-intro*
+
+straps-org draws an Org file, the outline format of Emacs Org mode, as a list
+of straps and never changes its text by drawing. With Straps, you can give a
+heading to an agent, and the heading shows what the agent does and asks.
+
+==============================================================================
+2. REQUIREMENTS                                      *straps-org-requirements*
+
+- Neovim 0.12 or newer.
+- Straps, for the work with agents, with an API key or a login for a provider
+  (see its README). It must have the functions that `:checkhealth straps-org`
+  checks.
+- pandoc, for Word, OpenDocument, EPUB, LaTeX and reStructuredText files:
+  https://pandoc.org/installing.html
+- pandoc and pdflatex, for PDF files: https://www.latex-project.org/get/
+
+HTML, Markdown, plain text and calendar files need no program. Remove
+orgmode.nvim before you use straps-org (|straps-org-orgmode|).
+
+==============================================================================
+3. INSTALLATION                                           *straps-org-install*
+                                                          *straps-org.setup()*
+Call setup() once at each start, after the setup of Straps and before the
+first session opens (|straps-org-order|). >lua
+    require('straps').setup()
+    require('straps-org').setup({
+      files = { '~/org' },
+      notes = '~/org/notes.org',
+    })
+<
+An unknown option or a wrong value raises an error that names the option, and
+changes nothing.
+
+lazy.nvim: >lua
+    {
+      'ducharmemp/straps',
+      lazy = false,
+      config = function() require('straps').setup() end,
+    },
+    {
+      'ducharmemp/straps-org',
+      lazy = false,
+      dependencies = { 'ducharmemp/straps' },
+      opts = { files = { '~/org' }, notes = '~/org/notes.org' },
+    }
+<
+If you have a spec for Straps already, keep it with its setup() call and leave
+out the first one. If you do not use agents, leave out the first spec and
+`dependencies`.
+
+By hand: put the folder on 'runtimepath', and call setup(). >lua
+    vim.opt.runtimepath:prepend('/path/to/straps-org')
+    require('straps-org').setup({ files = { '~/org' } })
+<
+Run `:helptags /path/to/straps-org/doc` once, so that |:help| finds this file.
+
+                                                            *straps-org-order*
+Order of loading: first Straps, then straps-org, then straps-exoskeleton if
+you use it, and then the first session. The limits of agents need a guard, and
+Straps accepts no guard after its first session opened. If setup() comes too
+late, or before Straps can be loaded, one message says that TOOLS/BUDGET are
+off and names the repair. Follow it, and restart Neovim. Until then, headings
+with `TOOLS` or `BUDGET` cannot be given to agents.
+
+Without setup(), Org files have their keys and the default options, and the
+keys in other files and the tools for agents are missing. The limits hold: if
+your configuration sets Straps up, straps-org registers its guard at the
+start. If the guard comes too late, one message says so, and a heading with
+limits gets no agent. After a restart, an old session of a heading asks about
+its limits before it runs.
+
+                                                         *straps-org.ensure()*
+A plugin that needs straps-org calls `require('straps-org').ensure()`. It sets
+straps-org up with the default options if you did not, and returns true. If it
+cannot, it returns nil and the reason, such as the error of your own setup().
+straps-exoskeleton calls it at |VimEnter| (|straps-collab-straps-org|).
+
+                                                    *g:straps_org_disabled*
+To leave Org files alone, set `vim.g.straps_org_disabled = true` before the
+plugins load. Then there are no keys, no drawing and no |:Org|. A later
+setup() switches straps-org on.
+
+                                                        *straps-org-own-keys*
+straps-org replaces no mapping of yours for a key that starts with `prefix`,
+and no mapping of an Org buffer. A message names the keys that it left out,
+and `:checkhealth straps-org` lists them. In an Org file, its other keys hide
+your global mappings of the same keys.
+
+                                                             *straps-org-nix*
+Nix: the flake has the package `straps-org`, an overlay that adds
+`vimPlugins.straps-org`, and a Nixvim module: >nix
+    {
+      imports = [ inputs.straps-org.nixvimModules.default ];
+      plugins."straps-org" = {
+        enable = true;
+        settings = { files = [ "~/org" ]; notes = "~/org/notes.org"; };
+        exportPrograms = true;
+      };
+    }
+<
+If you use agents, set `plugins.straps.enable = true` with the module of
+Straps too. `settings` is the table for setup(). Write a function in it with
+`lib.generators.mkLuaInline`. `exportPrograms` adds pandoc and a LaTeX with
+pdflatex to the path of Neovim. It is off by default, because LaTeX is a
+large download.
+
+==============================================================================
+4. FIRST STEPS                                        *straps-org-first-steps*
+
+1. Make the folder `~/org`. Run `:checkhealth straps-org` and follow its
+   advice.
+2. Open `~/org/first.org` and write: >
+       * TODO Buy paper
+       * TODO Call the office
+<
+3. Leave Insert mode and save with `:w`. The headings are drawn as straps.
+4. Press `<Leader>o`. After a quarter of a second, a menu lists the actions.
+   `<Leader>od` on a heading sets a deadline: type `fri`, `+3d` or
+   `12 march 9:00`.
+5. `<Leader>oa` and then `a` shows the agenda of this week, with the deadline.
+6. Press `t` on a heading to give it the next state. After `TODO` comes
+   `DONE`, then no state, then `TODO` again.
+7. `<Leader>oc` and then `t` writes a task from any buffer. `<C-c><C-c>`
+   keeps it. Without a date it is not in the agenda: `:Org tasks` lists it,
+   and `<Leader>oC` goes to it.
+8. With Straps: save the file, and press `<Leader>oma` on a heading to give it
+   to an agent. A window shows the exact text of the first message. `y` starts
+   the agent (|straps-org-question|).
+
+==============================================================================
+5. OPTIONS                                                *straps-org-options*
+
+Options are fields of the table for setup(). `agenda.span` means the field
+`span` in the table `agenda`.
+
+------------------------------------------------------------------------------
+Files and headings~
+
+files  default: {}
+
+        A list of files, folders and patterns such as `~/work/**/*.org`. A
+        folder counts with all folders below it. Hidden folders and files are
+        left out. The agenda, searches and links use these files. The tools of
+        every Straps session may read and change them.
+
+notebooks  default: stdpath("data") .. "/straps/collab"
+
+        The folder of the notebooks that you share with sessions
+        (|straps-org-notebooks|). It must not be a link. The tools of
+        every session may read and change the files in it. An edit there also
+        saves your unsaved changes (|straps-org-tools|).
+
+notes  default: false
+
+        The file for new notes. With `false`, notes go to the first entry of
+        `files`, or to `notes.org` in it if the entry is a folder.
+
+todo  default: { "TODO | DONE" }
+
+        Sequences of states. States after `|` are done. `TODO(t) WAIT(w@/!)`
+        gives keys, and logs a note on entering and the time on leaving.
+
+looks  default: {}
+
+        How a state is drawn, such as `{ REVIEW = "waiting" }`. The looks are
+        open, running, waiting, done, dropped and failed. Common words such as
+        DOING, NEXT, WAITING, CANCELLED and FAILED have a look already.
+
+priorities  default: { highest = "A", lowest = "C", default = "B" }
+
+        Letters, or numbers below 65.
+
+inherit_tags  default: true
+
+        A heading has the tags of the headings above it.
+
+own_tags  default: {}
+
+        Tags that are not passed on to the headings below.
+
+archive  default: "%s_archive::"
+
+        Where archived headings go: `file::heading`. `%s` is the file's name.
+
+log_drawer  default: "LOGBOOK"
+
+        The drawer for notes, state changes and clock lines.
+
+startup  default: { "logdone", "logrepeat", "logdrawer" }
+
+        Words of `#+STARTUP` for all files (|straps-org-startup|).
+
+repeat_to_state  default: false
+
+        The state of a repeated task after it was done. `false` is the first
+        state, `true` the state before, and a word is that state.
+
+prefix  default: "<Leader>o"
+
+        The key before all actions of the menu.
+
+server  default: true
+
+        Attach the built-in language server (|straps-org-completion|).
+
+------------------------------------------------------------------------------
+Agenda~
+
+agenda.span  default: "week"
+
+        "day", "week", "month", "year", or a number of days up to 366.
+
+agenda.week_start  default: 1
+
+        The first day of a week: 0 is Sunday, 1 is Monday.
+
+agenda.start_day  default: ""
+
+        A step from today to the first day, such as "-1d".
+
+agenda.warning_days  default: 14
+
+        How many days ahead a deadline is shown.
+
+agenda.repeats  default: true
+
+        `false` shows only the first date of a repeated task, "next" also the
+        next one, and a number this many repeats.
+
+agenda.skip_done_deadline  default: false
+
+        Leave out deadlines of done tasks.
+
+agenda.skip_done_scheduled  default: false
+
+        Leave out start dates of done tasks.
+
+agenda.hide_tags  default: false
+
+        Do not show tags.
+
+agenda.hide_empty  default: false
+
+        Leave out days and parts without entries.
+
+agenda.log  default: false
+
+        Show finished work, as `vl` does.
+
+agenda.report  default: false
+
+        Show the time worked, as `R` does.
+
+agenda.grid  default: { 8, 10, 12, 14, 16, 18, 20 }
+
+        The hours of the time grid.
+
+agenda.grid_on  default: "today"
+
+        "today", "day" (only in the view of one day), "always" or "never".
+
+agenda.window  default: "split"
+
+        "split", "vsplit", "tab" or "current".
+
+agenda.height  default: 16
+
+        The smallest number of rows in a split.
+
+agenda.sort  default: {
+    agenda = { "time-up", "late-down", "priority-down" },
+    tasks = { "priority-down", "deadline-up" },
+    match = { "priority-down" }, search = {} }
+
+        The order in each kind of view. A rule is a name with `-up` or
+        `-down`: time, late, priority, tags, state, category, title, effort,
+        deadline, scheduled.
+
+views  default: {}
+
+        Your own views (|straps-org-views|).
+
+------------------------------------------------------------------------------
+Capture, clock, tables and links~
+
+capture  default: {
+    t = { about = "task", template = "* TODO %?\n  %u" },
+    n = { about = "note", template = "* %?\n  %U\n  %a" } }
+
+        Templates by key (|straps-org-capture|). Your table replaces the
+        default one.
+
+clock.state  default: false
+
+        The state that a heading gets when its clock starts.
+
+clock.note  default: false
+
+        Ask for a note when a clock stops.
+
+formulas.constants  default: {}
+
+        Names with values for table formulas, such as `{ rate = 3 }` for
+        `$rate`. `#+CONSTANTS` in a file comes first.
+
+formulas.duration  default: "hours"
+
+        The unit of the letter t in table formulas: "days", "hours",
+        "minutes" or "seconds" (|straps-org-formula-formats|).
+
+columns.default  default: "%25ITEM %TODO %3PRIORITY %TAGS"
+
+        The columns of |straps-org-column-view| in a file that names none.
+
+link_types  default: {}
+
+        Your own types of links (|straps-org-link-types|).
+
+link_ids  default: false
+
+        Give a heading an ID when you keep a link to it.
+
+copy_ids  default: true
+
+        Give each copy of a heading that you paste an ID of its own. With
+        `false`, the copy has the same ID as the original.
+        |straps-org-copies| describes this.
+
+------------------------------------------------------------------------------
+Source blocks and exports~
+
+source.window  default: "split"
+
+        The window for a block: "split", "vsplit", "tab" or "current".
+
+source.headers  default: { tangle = "no", noweb = "no" }
+
+        Header arguments for all blocks.
+
+source.languages  default: {}
+
+        The filetype of a language, such as `{ jsonnet = "json" }`.
+
+source.extensions  default: {}
+
+        The file extension of a language, for `:tangle yes`.
+
+source.run  default: {}
+
+        Your own programs for running blocks (|straps-org-run|): >lua
+    source = {
+      run = {
+        python = { 'uv', 'run', '-' },
+        dot = { 'dot', '-Tsvg', '{file}' },
+        nim = { compile = { 'nim', 'c', '-o:{program}', '{file}' },
+          run = { '{program}' } },
+      },
+    }
+<
+        `{file}` is the file with the code, `{folder}` the folder of the block
+        and `{program}` the file that `compile` makes. Only python and js may
+        leave out `{file}`: they get the code as input.
+
+source.timeout  default: 600
+
+        The seconds after which a running block is ended.
+
+source.most_lines  default: 1000
+
+        The most lines of a result that go into the Org file.
+
+export.folder  default: false
+
+        Where exports go. `false` is the folder of the Org file.
+
+export.author  default: false
+
+        The author if the file has no `#+author`.
+
+export.email  default: false
+
+        The address if the file has no `#+email`.
+
+export.language  default: "en"
+
+        The language if the file has no `#+language`.
+
+export.style  default: false
+
+        The address of a style sheet for HTML, in place of the own one.
+
+export.math  default: false
+
+        The address of a script that draws formulas in HTML. The browser
+        loads it when the page opens.
+
+export.open  default: false
+
+        Open each export after it was written.
+
+export.options  default: {}
+
+        Values for `#+OPTIONS`, such as `{ toc = false, num = 2 }`.
+
+export.pandoc  default: "pandoc"
+
+        The program, or its path.
+
+export.latex  default: "pdflatex"
+
+        pdflatex, or its path. Other LaTeX programs are refused, because they
+        can read files outside the export.
+
+exporters  default: {}
+
+        Your own formats (|straps-org-exporters|).
+
+------------------------------------------------------------------------------
+Reminders~
+
+`remind = true` is short for `remind = { active = true }`. A table without
+`active` turns reminders on too.
+
+remind.active  default: false
+
+        Show reminders while Neovim is open.
+
+remind.before  default: { 10, 0 }
+
+        Minutes before the time, up to 20 numbers.
+
+remind.kinds  default: { "deadline", "scheduled", "date" }
+
+        Which dates count. "date" is a plain date in the text.
+
+remind.all_day  default: false
+
+        A time such as "9:00" for dates without a time.
+
+remind.notify  default: false
+
+        A function that gets the list of reminders in place of the window.
+        Each one has `title`, `time`, `when`, `kind`, `minutes`, `state`,
+        `tags`, `category`, `path` and `address`.
+
+------------------------------------------------------------------------------
+Agents~
+
+agents.models  default: {}
+
+        The names that the property `MODEL` may have. Without a name here,
+        a heading with `MODEL` cannot be started.
+
+agents.states  default: { running = "", waiting = "", done = "REVIEW",
+    stopped = "", failed = "" }
+
+        The state that a heading gets when its agent runs, waits, is done, was
+        stopped or failed. An empty word, or a word that the file does not
+        have, leaves the state as it is.
+
+usage_properties  default: { "AGENT_REQUESTS", "AGENT_INPUT_TOKENS",
+    "AGENT_OUTPUT_TOKENS" }
+
+        The properties for the usage of an agent, in this order.
+
+------------------------------------------------------------------------------
+Motion~
+
+motion  default: true
+
+        Short effects when a heading is done, repeated, archived, given to an
+        agent or failed, and a moving figure for up to six working agents.
+        With `false`, everything stands still. No information is lost. The
+        effects use small hidden windows, so `:2close` gives no error when
+        only one window is visible.
+
+        `╫` marks a heading that you or an agent finished after its run had
+        failed. It is shown until Neovim ends, also with `motion = false`.
+
+==============================================================================
+6. COMMANDS                                              *straps-org-commands*
+
+                                                                       *:Org*
+:Org                    Open the menu of actions, or the menu of the agenda
+                        outside an Org file.
+
+:Org {action} [value]   Run one action of |straps-org-actions|. These take a
+                        value: state, priority, tags, deadline, schedule,
+                        property, note, effort, insert_link, table_new, export
+                        and export_heading. `:Org state none` removes the
+                        state, and `property` with a name alone removes that
+                        property. Examples: >
+                            :Org state DONE
+                            :Org deadline +3d
+                            :Org property EFFORT 1:30
+                            :Org table_new 2x2
+                            :Org export html open
+<
+:[range]Org table       Turn the lines into a table.
+
+These open a view from any buffer:
+
+:Org menu               The menu of the agenda.
+:Org agenda [name]      The agenda. The name is day, week, month, year, a
+                        number of days, or one of your views.
+:Org tasks [match]      All open tasks.
+:Org match [match]      Headings by tags and properties (|straps-org-match|).
+:Org search [words]     Headings by their text (|straps-org-search|).
+:Org calendar           Choose a day and show it.
+:Org agents             All agents.
+
+==============================================================================
+7. KEYS                                                      *straps-org-keys*
+
+`<Leader>o` stands for the option `prefix` in this chapter.
+
+While a menu or a question is open, an agent or another program can change
+the file. The answer goes to the heading that was asked, also if its title or
+its place changed. If the heading is gone, or the value that the answer
+replaces changed, nothing is written, and a message says so. After the file
+was read again, or its line was replaced, the heading is found by its ID, or
+by its path and text. If no heading or several fit, nothing is written.
+
+------------------------------------------------------------------------------
+Everywhere~
+                                                      *straps-org-global-keys*
+  <Leader>oC     go to the last captured note
+  <Leader>oF     find a tag
+  <Leader>oY     keep a link to this place
+  <Leader>oa     agenda and searches
+  <Leader>oc     write a new note or task
+  <Leader>oc     write a note about the selection
+  <Leader>of     find a heading
+  <Leader>oml    all agents
+  <Leader>owj    go to the running clock
+  <Leader>owl    start the clock on the last heading again
+  <Leader>owo    stop the clock
+  <Leader>owq    drop the running clock
+  <Leader>owr    go to the heading of the last reminder
+
+------------------------------------------------------------------------------
+Actions, after <Leader>o in an Org file~
+                                                          *straps-org-actions*
+The middle column is the name for |:Org|. A count repeats the actions for the
+next and previous state, for the priority up and down, for the level, and for
+moving up and down: `3<Leader>o+`. `.` does not repeat these actions.
+
+Moving a heading to another file or to the archive saves that file at once.
+Save the file you moved it from too. `u` brings the heading back here and does
+not remove it there.
+
+  t    next_state             next state
+  T    previous_state         previous state
+  s    state                  choose a state
+  +    priority_up            raise the priority
+  -    priority_down          lower the priority
+  ,    priority               set the priority
+  g    tags                   set the tags
+  A    archive_tag            toggle the ARCHIVE tag
+  ;    comment                toggle COMMENT
+  d    deadline               set the deadline
+  S    schedule               set the start date
+  p    property               set a property
+  n    note                   add a note
+  x    checkbox               toggle the check box
+  h    promote                raise the level with everything below
+  l    demote                 lower the level with everything below
+  H    promote_heading        raise the level of the heading only
+  L    demote_heading         lower the level of the heading only
+  j    move_down              move the heading, item or row down
+  k    move_up                move the heading, item or row up
+  ih   insert_heading         new heading after this one
+  it   insert_task            new task after this one
+  ic   insert_child           new heading inside this one
+  iH   insert_above           new heading before this one
+  <CR> add                    add a heading, item or row like this one
+  X    cut                    cut the heading with everything below
+  y    copy                   copy the heading with everything below
+  P    paste                  paste a heading after this one
+  a    agenda                 agenda and searches
+  D    calendar               a day in the calendar
+  $    archive                archive the heading
+  ba   table_align            align the table
+  bl   table_column_right     move the column right
+  bh   table_column_left      move the column left
+  bi   table_insert_column    new column after this one
+  bx   table_delete_column    delete the column
+  bd   table_delete_row       delete the row
+  b-   table_rule             new line below the row
+  bs   table_sort             sort by this column
+  bS   table_sort_down        sort by this column, highest first
+  bn   table_new              new table
+  be   edit_cell              edit the cell
+  bf   table_formula          formula of the field or column
+  bu   table_settle           work out the table until nothing changes
+  bg   table_coordinates      show the numbers of rows and columns
+  bm   table_mark             change the mark of the row
+  wi   clock_in               start the clock
+  wo   clock_out              stop the clock
+  wq   clock_cancel           drop the running clock
+  wr   go_reminded            go to the heading of the last reminder
+  wj   clock_go               go to the running clock, or the last one
+  wl   clock_again            start the clock on the last heading again
+  we   effort                 set the planned time
+  u    update                 work out the table, block or clock line again
+  U    update_all             work out all tables and blocks of the file
+  wt   clock_table            new clock table here
+  wv   columns_block          new table of properties here
+  K    columns                properties of the headings in columns
+  o    open                   open the link, footnote, date or tag here
+  B    backlinks              headings that link here
+  iu   id                     give the heading an ID
+  Y    store_link             keep a link to this heading
+  il   insert_link            insert a link, or change the one here
+  r    refile                 move the heading below another one
+  f    find                   find a heading
+  F    find_tag               find a tag
+  c    capture                write a new note or task
+  C    capture_last           go to the last captured note
+  '    edit_block             edit the block in its language
+  vt   tangle                 write the source blocks to their files
+  vb   tangle_here            write this block, or the blocks of this heading
+  vv   run_block              run this block
+  va   run_all                run all blocks of this heading
+  vk   run_stop               stop the running block
+  vo   run_output             show the last output
+  vx   run_text               show what would run
+  vr   run_remove             remove this result
+  e    export                 write the file in another format
+  E    export_heading         write this heading in another format
+  i.   insert_date            write or change a date here
+  i!   insert_inactive_date   write a date that is not in the agenda
+  i~   toggle_active          turn <date> into [date] or back
+  *    toggle_heading         turn the line into a heading or back
+  ma   agent_assign           give the heading to an agent
+  mc   agent_continue         let the agent go on
+  ms   agent_stop             stop the agent
+  mr   agent_release          take the heading back from the agent
+  my   agent_allow            allow what the agent asks
+  mn   agent_deny             deny what the agent asks
+  mo   agent_open             open the session of the agent
+  ml   agents                 all agents
+  mp   agent_plan             let agents work through the plan
+  mx   agent_plan_end         end the plan
+
+------------------------------------------------------------------------------
+In an Org file~
+                                                      *straps-org-buffer-keys*
+The letters n, x and o are Normal, Visual and Operator-pending mode. Outside
+tables, and where the text says nothing about it, a key keeps its usual use.
+`.` repeats `t`, `T`, a change of a date, number or check box, and a cell
+edit.
+
+  <C-a>        n   change the date or number
+  <C-a>        x   move the dates by days, or change the numbers
+  <C-Space>    n   toggle the check box
+  <C-x>        n   change the date or number
+  <C-x>        x   move the dates by days, or change the numbers
+  <CR>         n   toggle the box or fold here
+  <Down>       nx  down
+  <S-Down>     n   one day later or earlier
+  <S-Tab>      n   fold everything, or previous cell
+  <S-Up>       n   one day later or earlier
+  <Tab>        n   fold, or next cell
+  <Up>         nx  up
+  A            n   append, or edit the cell
+  C            n   change, or replace the cell
+  I            n   insert, or edit the cell
+  O            n   new line, or new row above
+  S            n   change, or replace the cell
+  T            n   previous state on a heading
+  [[           n   previous heading
+  []           n   previous heading of this level
+  [h           n   parent heading
+  <Leader>o    n   actions
+  <Leader>oil  x   turn the selection into a link
+  ][           n   next heading of this level
+  ]]           n   next heading
+  a            n   append, or edit the cell
+  ah           xo  the heading with its own text
+  ar           xo  the heading with everything below it
+  b            n   previous word or cell
+  cc           n   change, or replace the cell
+  ciw          n   change, or replace the cell
+  cw           n   change, or replace the cell
+  e            n   end of word, or next cell
+  gw           nx  format, and keep the cursor in place
+  gwgw         n   format, and keep the cursor in place
+  gww          n   format, and keep the cursor in place
+  gx           n   open the link, footnote, date or tag here
+  h            n   left, or the previous cell
+  i            n   insert, or edit the cell
+  ih           xo  the heading with its own text
+  ir           xo  the heading with everything below it
+  j            nx  down
+  k            nx  up
+  l            n   right, or the next cell
+  o            n   new line, or new row below
+  s            n   change, or replace the cell
+  t            n   next state on a heading
+  w            n   next word or cell
+  x            n   delete the character, or clear the cell
+
+------------------------------------------------------------------------------
+In the agenda~
+                                                      *straps-org-agenda-keys*
+Actions act on the heading here, or on all marked ones.
+
+  *            mark everything, or remove all marks
+  +            raise the priority
+  -            lower the priority
+  .            today
+  /            filter
+  <CR>         open the heading here
+  <Tab>        open the heading in another window
+  I            start the clock
+  J            go to a date
+  K            look at the heading
+  O            stop the clock
+  R            show the time worked
+  T            previous state
+  X            drop the running clock
+  [[           previous day
+  <Leader>o    actions
+  ]]           next day
+  b            earlier
+  c            write a new note or task for this day
+  f            later
+  g?           this list
+  m            mark
+  q            close
+  r            read the files again
+  t            next state
+  u            remove the mark
+  va           show archived headings
+  vd           one day
+  vl           show finished work
+  vm           one month
+  vw           one week
+  vy           one year
+
+------------------------------------------------------------------------------
+In other windows~
+                                                       *straps-org-other-keys*
+For the column view see |straps-org-column-keys|.
+
+Cell of a table     `<CR>` or `<Esc>` keeps the text, `<Tab>` and `<S-Tab>` go
+                    to the next and previous cell, `<C-c>` drops the change.
+Note                `<C-c><C-c>` or `:wq` keeps it, `<C-c><C-r>` keeps it
+                    below another heading, `<C-c><C-k>` drops it.
+Source block        `:w` writes it back, `<C-c><C-c>` or `<C-c>'` writes and
+                    closes. `<C-c><C-k>` closes and drops the changes since
+                    the last `:w`.
+Calendar            Arrows move by day and week, `<S-Left>` and `<S-Right>` by
+                    month, `<S-Up>` and `<S-Down>` by year. Or type a date.
+Lists to choose     `<Down>`, `<C-n>`, `<C-j>` or `<Tab>` go down. `<Up>`,
+                    `<C-p>`, `<C-k>` or `<S-Tab>` go up. `<C-CR>` or `<C-y>`
+                    takes the typed text where that is possible.
+
+==============================================================================
+8. SETTINGS IN A FILE                               *straps-org-file-settings*
+
+A file can hold `#+TODO` (`#+SEQ_TODO`, `#+TYP_TODO`), `#+TAGS`, `#+FILETAGS`,
+`#+PRIORITIES`, `#+PROPERTY`, `#+CATEGORY`, `#+ARCHIVE`, `#+LINK`, `#+STARTUP`
+and `#+SETUPFILE`. They count before the options. A setup file is read only
+from `files` or from the project of the Org file, and never from the web.
+
+                                                          *straps-org-startup*
+Words of `#+STARTUP`:
+  Folding       overview, fold, content, showall, nofold, showeverything,
+                show2levels to show9levels
+  Logging       logdone, logrepeat, logreschedule, logredeadline, logrefile
+                With `lognote` in place of `log` a note is asked, and with
+                `nolog` nothing is logged.
+  Drawer        logdrawer, nologdrawer
+
+The property `VISIBILITY` of a heading is folded, children, content or all.
+
+==============================================================================
+9. AGENDA AND SEARCHES                                     *straps-org-agenda*
+
+The agenda shows dates from all files in `files`, and from open Org files.
+`g?` lists its keys (|straps-org-agenda-keys|). A change in the agenda is
+saved in the file of the heading. If that file is open with unsaved changes,
+the change stays in its buffer, and a message says so. `u` in the file takes a
+change back if the file was open. A change of a file that was not open has no
+undo step.
+
+                                                          *straps-org-reading*
+After setup(), straps-org reads your files when something needs them first.
+The agenda opens at once and shows " reading the files …" until all are read.
+Completion offers what is read so far. Lists of headings, tags and links, the
+clock and links to an ID in another file wait up to about 3 seconds. Neovim
+shows nothing new during the wait, and keys that you type are used after it.
+`<C-c>` ends the wait. If files are still missing then, the action shows what
+it has, or stops, and this message comes: >
+    Org: not all Org files are read yet. Try again in a moment
+<
+If the reading fails, the message has the error. If a file or folder cannot be
+read, these lists, the clock and `find` in Lua name it after "Not read:".
+Stopping or dropping the clock of the heading at the cursor needs no other
+file and does not wait. If the buffer changes during the wait, a rename stops.
+
+                                                            *straps-org-match*
+Match tags and properties~
+
+Used by `:Org match`, `:Org tasks`, `match` in views and `org_search`.
+>
+    +work-home              tag work, without tag home
+    work|home               one of the tags
+    {^proj}                 a tag that fits the pattern
+    PRIORITY="A"            a property. Also <>, <, <=, > and >=
+    EFFORT<="1:00"          durations are compared as durations
+    DEADLINE<="<+3d>"       dates, also <today> and <now>
+    EFFORT<>""+EFFORT<="1:00"
+                            only headings that have an EFFORT
+    LEVEL=1+work            LEVEL, CATEGORY, FILE, TODO and more
+    work/NEXT|WAIT          after / come states
+    work/!                  only headings that are open tasks
+<
+`+` and `&` mean "and", `|` means "or", `-` means "not". "And" binds more
+tightly than "or". In a comparison with a number or a duration, a heading
+without the property counts as 0.
+
+A pattern in `{}` is a Vim pattern (|pattern|), also in searches. So are the
+`/pattern/` of a filter and the field `after` of a capture template.
+
+                                                           *straps-org-search*
+Search text~
+>
+    invoice march           this text, in small or capital letters
+    +invoice -paid          all of the words, and none after -
+    +"unpaid bill" {20\d\+} a phrase, and a pattern
+    !invoice                only in open tasks
+<
+                                                           *straps-org-filter*
+Filter~
+
+`/` in the agenda hides what does not fit: `work-errand` compares tags and
+categories, and `/pattern/` compares titles.
+
+                                                            *straps-org-views*
+Your own views~
+>lua
+    views = {
+      w = {
+        about = 'work',
+        parts = {
+          { type = 'agenda', span = 'day' },
+          { type = 'tasks', match = 'work', title = 'Open' },
+          { type = 'agents' },
+        },
+      },
+    }
+<
+The name is one key for the menu, and a word for `:Org agenda w`. The type of
+a part is agenda, tasks, match, search or agents. Other fields are `title`,
+`match`, `files`, `filter`, `sort`, `without` and all options of `agenda`.
+Fields beside `parts` count for all parts. `without = { deadline = "near" }`
+leaves out tasks by date: `deadline` or `scheduled`, each with past, future,
+near, far or all.
+
+==============================================================================
+10. DATES                                                   *straps-org-dates*
+
+Where a date is asked, type one of these:
+>
+    today, tomorrow, tom, yesterday, fri
+    +3d, -1w, +2m, +1y, +4h
+    2027-03-12, 03-12, 12, mar 12, 12 march 2027
+    9:00, 9:00-10:30
+    fri 9:00 +1w -2d
+<
+The last line adds a repeater and a warning. `+1w` moves a date by one week
+when the task is done, `++1w` to the next date in the future, and `.+1w`
+counts from today. The months and weekdays are English, and three letters are
+enough. The question shows the present date: empty the line to remove it. In a
+command, and for marked headings in the agenda, `none` removes the date.
+
+==============================================================================
+11. CAPTURE                                               *straps-org-capture*
+>lua
+    capture = {
+      t = { about = 'task', template = '* TODO %?\n  %u' },
+      j = { about = 'journal', template = '* %U %?', datetree = true,
+        file = '~/org/journal.org' },
+      m = 'meetings',
+      mp = { about = 'plan', template = '* %^{Topic}', heading = 'Plans' },
+    }
+<
+A key can have several letters. `m = 'meetings'` names the group of the keys
+that begin with m. Fields of a template:
+
+  about         The text in the menu.
+  template      Text, a list of lines, or a function that returns text.
+  file          A path, or a function. `%<%Y>` in it is filled with the date.
+  heading       A title, a list of titles from the top, or a function.
+  after         A pattern. The note goes below the first line that fits.
+  datetree      `true`, or a table with `kind` ("day", "week", "month" or a
+                list of date formats), `pick` and `reversed`.
+  clock         `true` writes below the heading of the running clock.
+  place         "first" or "last".
+  immediate     Keep the note without a window.
+  clock_in      Start a clock on the new heading.
+  jump          Go to the note afterwards.
+  empty_lines   A number, or a table with `before` and `after`.
+
+                                           *straps-org-capture-placeholders*
+Placeholders:
+
+  %?            The place of the cursor.
+  %t %T         The date, and the date with the time, for the agenda.
+  %u %U         The same, not in the agenda.
+  %<format>     The date in this format, such as `%<%Y-%m>`.
+  %a %l %L %A   A link to where you were. `%L` is the bare address, and `%A`
+                asks for the text of the link.
+  %i            The selected text.
+  %f %F         The name and the path of the file where you were.
+  %x %c         The clipboard, and the unnamed register.
+  %k %K         The title of the running task, and a link to it.
+  %n            Your user name.
+  %[path]       The text of a file.
+  %(code)       The result of Lua code. Text that is filled in is never run.
+  %^{text}      Ask. `%^{text|default|choice|choice}` offers choices.
+  %^{text}t     Ask for a date. Also T, u and U.
+  %^{text}g     Ask for tags. G does the same.
+  %^{text}p     Ask for the value of the property `text`.
+  %^{text}C     Choose from the clipboard and registers.
+  %^{text}L     Ask for a link.
+  %\1           The first answer again.
+
+==============================================================================
+12. CLOCK                                                   *straps-org-clock*
+
+`<Leader>owi` starts the clock on a heading and `<Leader>owo` stops it. A
+clock is a `CLOCK:` line in the drawer of the heading. The heading, the
+agenda (`R`), clock tables, the columns `CLOCKSUM` and `CLOCKSUM_T` and the
+message after clocking show sums.
+
+                                                    *straps-org-clock-counted*
+All sums count the same clocks:
+- A heading with the tag ARCHIVE counts.
+- A running clock counts up to now.
+- A heading with COMMENT and everything below it do not count. If a clock
+  runs there, the strap and the statusline show 0:00 until you stop it.
+- A clock before the first heading does not count.
+
+Two sums cover other headings:
+- The agenda counts archive files only while `va` shows archived headings.
+- "today" in the message after clocking leaves out headings that agents had,
+  and counts archive files that are listed in `files`.
+
+`<Leader>owt` writes a clock table, and `<Leader>ou` in it works it out
+again: >
+    #+BEGIN: clocktable :scope file :maxlevel 3 :block thisweek
+    #+END:
+<
+It knows :scope, :maxlevel, :block, :tstart, :tend, :match, :step, :stepskip0,
+:fileskip0, :hidefiles, :compact, :link, :tags, :properties, :formula, :level,
+:wstart.
+A message names other parameters.
+
+With a running clock, a clock table shows the time at the moment when it was
+worked out. The same holds for `CLOCKSUM` in a table of properties. The file
+does not change by itself: `<Leader>ou` in the table brings it up to date.
+
+Emacs counts in another way:
+- It counts headings with COMMENT in clock tables and in the agenda.
+- It leaves out a running clock, unless you set
+  `org-clock-report-include-clocking-task`.
+
+`R` in the agenda shows the time worked in its period. Up to 14 days, each day
+with a clock has a row by the hour, if the window has 40 columns. A longer
+period has one bar for each day, or for each week above 90 days, with your
+time and the time of agents in two rows of the same scale. The line below
+names the unit and the largest value. If the bars do not fit, one stands for
+more days. Below 32 columns they are left out.
+
+From 2 days on, each heading ends with its own bars if the window has 40
+columns and its title leaves room. Each of these lines has its own scale.
+
+For your statusline: >lua
+    vim.o.statusline = "%f %= %{v:lua.require'straps-org.clock'.status()}"
+<
+The text is empty while no clock runs. With the property `EFFORT` it shows a
+gauge.
+
+==============================================================================
+13. TABLE FORMULAS                                       *straps-org-formulas*
+
+A table calculates with the formulas in the `#+TBLFM:` line below it: >
+    | item  | price | count |   sum |
+    |-------+-------+-------+-------|
+    | paper |  4.50 |     3 | 13.50 |
+    | ink   | 12.00 |     2 | 24.00 |
+    |-------+-------+-------+-------|
+    | all   |       |       | 37.50 |
+    #+TBLFM: $4=$2*$3;%.2f::@>$4=vsum(@I..@II);%.2f
+<
+------------------------------------------------------------------------------
+Write a formula~
+                                                   *straps-org-formula-write*
+- Type `=$2*$3` as the whole text of a cell. It becomes the formula of the
+  column, and the table is calculated.
+- Type `:=vsum(@I..@II)` for a formula of this field only.
+- `<Leader>obf` changes the formula of the field or column, and marks the
+  cells that it uses. An empty text removes it. On a `#+TBLFM` line it changes
+  the line.
+
+A formula of a column fills all rows below the header. The header ends at the
+first line between rows. In a table without such a line, the formula replaces
+the first row too: add a line below the titles with `<Leader>ob-` first. A
+message counts the cells that were not empty, and `u` takes them back.
+
+Text that starts with code, such as `=rm= deletes`, stays text. A refused
+formula is in the unnamed register.
+
+Several formulas in a line are separated by `::`. Column formulas come first,
+row by row. Then the formulas of fields and rows follow, and win in their
+field. Two formulas for the same field are refused.
+
+------------------------------------------------------------------------------
+When it is calculated~
+                                                    *straps-org-formula-when*
+  <Leader>ou     the table, the `#+TBLFM` line below the cursor, or the block
+  <Leader>obu    the same until nothing changes, 10 times at most
+  <Leader>oU     all tables and blocks of the file
+
+Opening, drawing, saving and exporting calculate nothing. One change does: in
+a row marked `#` in the first column, a cell that you change with the cell
+editor, `x`, `<C-a>`, `<C-x>` or a key for dates calculates its row. Text that
+you type outside the cell editor does not.
+
+Only the first `#+TBLFM` line below a table counts, also if it is empty. With
+the cursor on another one, `<Leader>ou` uses that line. Delete an empty line
+with `dd` to use the next one.
+
+A `#+TBLFM` line below a clock table or a block of properties is used after
+the block is written.
+
+------------------------------------------------------------------------------
+References~
+                                              *straps-org-formula-references*
+`<Leader>obg` shows and hides the numbers of rows and columns. Lines between
+rows have no number.
+
+  $3              column 3 of the same row
+  @2$3            row 2, column 3
+  $-1  @-1        one column to the left, one row up
+  $<  $>  @<  @>  the first and last column, the first and last row
+  $1..$3          a range in the same row
+  @I..@II         the rows between the first and second line
+  @#  $#          the number of the row and of the column
+  $price          a name, see below
+  "$1"            the text of the cell
+
+On the left side of `=` stand `$4`, `@3`, `@3$4`, a range of fields such as
+`@2$1..@3$2`, or a name. `$5=` adds missing columns.
+
+`<Leader>obm` changes the mark in the first column of a row, and adds this
+column if it is missing:
+
+  #    calculate this row, also when a cell of it changes
+  *    calculate this row
+  !    this row names the columns
+  ^    this row names the fields above it
+  _    this row names the fields below it
+  $    this row holds values such as `rate=3`
+  /    leave this row out
+
+If the first column has a mark other than `/`, column formulas calculate only
+the rows with `#` or `*`. A `#` in the first row is a title if no other row
+has a mark.
+
+Names with a value also come from `#+CONSTANTS: rate=3` in the file, then
+from the option `formulas.constants`. `$PROP_Rate` is the property `Rate` of
+the heading or of one above it.
+
+The keys for rows and columns change the numbers in the formulas too.
+`$INVALID` stands for a field that you deleted. `dd`, `p`, sorting and other
+edits change no formula.
+
+                                                  *straps-org-formula-remote*
+`remote(NAME, @2$3)` reads another table: one below `#+NAME: NAME` in this
+file, or the first one below the heading with that ID in one of your files.
+The field needs a row, without `+` and `-`. The other table is not calculated.
+Its references do not follow when its rows or columns move.
+
+------------------------------------------------------------------------------
+Signs and functions~
+                                               *straps-org-formula-functions*
+Signs are + - * / % \ ^ and ! with parentheses, == != < > <= >= && || and
+`a ? b : c`. `%` is the remainder and `\` the whole part of a division.
+`a/b*c` means `a/(b*c)`, as in Emacs. For a percentage write `100*$1/$2`.
+
+Write `==` to compare. A single `=` is refused in a cell and after
+`<Leader>obf`. In a `#+TBLFM` line it means `==`.
+
+  Ranges      vsum vmean vmin vmax vmedian vcount vlen vprod vsdev vvar
+              vpsdev vpvar vgmean vhmean
+  Numbers     abs sign sqr sqrt exp ln log log10 round floor ceil trunc
+              fact min max mod lnot
+  Angles      sin cos tan arcsin arccos arctan arctan2
+  Choice      if lookup lookup_last string typeof
+  Tables      remote
+
+`if($2>100,"much","little")` chooses. `lookup(VALUE, RANGE, RANGE)` finds the
+value in the first range, and gives the field at the same place of the second
+one. `lookup_last` takes the last place that fits. The words pi and e are
+numbers. Angles are degrees, or radians with the letter R after `;`.
+`<C-x><C-o>` completes the functions in a `#+TBLFM` line.
+
+A sum that grows from row to row adds to the field above it: >
+    #+TBLFM: $3=@-1$3+$2;N
+<
+The letter N makes the title above the first row count as 0.
+
+------------------------------------------------------------------------------
+Cells and formats~
+                                                 *straps-org-formula-formats*
+An empty cell is 0 as a single reference, and is left out of a range. A date
+minus a date gives days, counted in whole minutes: `($1-$2)*24` gives hours.
+Other text gives `#ERROR` in a calculation. A formula that is only one
+reference copies the text.
+
+After `;` stand letters, a format, or both:
+
+  ;%.2f     two digits after the point. Also d i x o for the whole part,
+            e g for a power of ten, and s for a whole number or 15 digits (17
+            from 1e15 on)
+            as well as signs around it, such as `;$%.2f` or `;%.1f%%`
+  ;f2       two digits after the point, at most
+  ;n3 ;s3   three digits in all, with a power of ten for s
+  ;e2       a power of ten, with two digits in all
+  ;p5       round the result to 5 digits
+  ;N        text counts as 0
+  ;E        empty cells in a range count too, and give `#ERROR` without N
+  ;T ;U     times: 03:59:00 and 03:59
+  ;t        times as a number of hours, or of the unit in the option
+            `formulas.duration`
+  ;D ;R     angles in degrees or radians
+
+Without a format, a whole number shows up to 34 digits, and any other result
+shows 8 digits. A later formula reads the digits that are shown. For money
+write `;%.2f`. Formats round a half away from 0: 0.125 gives 0.13 with
+`;%.2f`, and -0.125 gives -0.13.
+
+With T, U and t, a time is also found inside other text, such as `*3:30*`.
+Only one time is read: `8:00-9:30` counts as 8:00, and `1d 2:30` as 2:30. A
+message names the first such field. `$4=$3;t` below a clock table gives hours
+as numbers.
+
+------------------------------------------------------------------------------
+Decimal numbers~
+                                                *straps-org-formula-decimals*
+Formulas calculate with decimal numbers of up to 34 digits. `+ - * % \`, sums,
+the smallest and largest value and all comparisons are exact as long as the
+result has at most 34 digits. `round` and the formats round a half away from
+0. Dates are calculated in minutes, and times in seconds.
+
+Two kinds of results are rounded:
+
+- A result with more than 34 digits is rounded to 34. Examples are 1/3, an
+  average, a root, `exp`, `sin`, and a power such as `2^0.3`.
+- What you calculate with a rounded result counts as rounded too.
+
+For rounded results, differences beyond 30 digits do not count. This holds for
+comparisons, for `floor`, `ceil`, `trunc`, `round`, `%` and `\`, for a sum
+that is almost 0, and for the formats: `(3.115/3)*3;%.2f` gives 3.12. Exact
+numbers have no such tolerance.
+
+  Formula                        here           Emacs
+  0.1+0.2==0.3                   1              1
+  (1/3)*3==1                     1              0
+  round(1.005*100)               101            101
+  floor(1766836800123.5)         1766836800123  1766836800120
+  10000000000.01==10000000000    0              1
+
+`round(1234,-2)` is 1234, as in Emacs: a whole number stays as it is. Write
+`round(1234.0,-2)` or `round($1*1.0,-2)` for 1200. The same holds for `floor`,
+`ceil` and `trunc`. `;p5` rounds only the result.
+
+------------------------------------------------------------------------------
+Large numbers~
+                                                   *straps-org-formula-large*
+A cell or a number in the formula can have 34 digits. With more, the field
+shows `#ERROR`. A result with more digits is rounded to 34 digits, and shows 8
+of them.
+
+For 9007199254740993 in `$1`:
+
+  Formula          result
+  $1+1             9007199254740994
+  $1*$1            81129638414606699710187514626049
+  $1*$1*$1         7.3075082e47
+  $1==$1+1         0
+
+A copy such as `$3=$1` keeps every digit of the text, unless it has a format
+such as `;%d`. Numbers from 1e308 on, and numbers closer to 0 than 1e-307,
+give `#ERROR`.
+
+------------------------------------------------------------------------------
+Errors and messages~
+                                                 *straps-org-formula-messages*
+If a formula cannot be read, nothing is written, and a message names the
+formula and the reason. If a single field cannot be calculated, it shows
+`#ERROR`, and the other fields are written.
+
+"a value there cannot be calculated with"
+        The field uses text, or a date or time where none can stand.
+"a field there shows #ERROR"
+        Correct that field first.
+"a number has more than"
+        See |straps-org-formula-large|.
+"an angle in radians is"
+        `sin`, `cos` and `tan` take angles below 1e50.
+"a division by 0"
+        Write `if($2,$1/$2,0)` to leave out such rows.
+"a second pass would change"
+        A formula uses a field that is calculated after it. Use
+        `<Leader>obu`.
+"the values still change after"
+        The formulas use each other in a circle.
+"Emacs would calculate these formulas in another order"
+        The table gets other values in Emacs.
+"is shown with"
+        The result has more digits than the field. For a rounded result, this
+        message comes from 1,000,000 on, or if a later formula calculates with
+        the field. Add a format such as `;%.2f`.
+"shows more digits than the result has"
+        The format asks for digits beyond the 34 of a rounded result.
+"nothing was calculated"
+        The table has no rows below its header, or its marks leave out all
+        rows.
+"this formula used a field that was deleted"
+        Write a new reference in place of `INVALID`.
+"has letters or signs beside the value"
+        Write the unit in the title of the column.
+"there is no function"
+        See |straps-org-formula-functions|.
+
+A table can have 50,000 cells and 100 columns, a formula 2,000 characters, a
+`#+TBLFM` line 200 formulas and 20,000 characters. A calculation can take 0.8
+seconds. Beyond a limit nothing is written. `<Leader>oU` has the same time for
+the whole file. When it is over, the finished tables and blocks stay, and a
+message says so.
+
+A table over 500 rows is not drawn. `<Leader>ou`, `<Leader>obf` and `<C-a>`
+work there, and `cc` changes the whole line. You cannot type a formula in a
+cell of it.
+
+------------------------------------------------------------------------------
+Differences from Emacs~
+                                                    *straps-org-formula-emacs*
+These are the main differences from Org 9.8.7:
+
+- Emacs rounds decimals to 12 digits in each step, and compares them so. Here
+  34 digits count, see |straps-org-formula-decimals|.
+- Whole numbers with more than 34 digits are rounded. Emacs keeps every digit.
+- Half cents go up: 1.005 with `;%.2f` is 1.01. Emacs gives 1.00.
+- A decimal with more than 34 digits, and numbers such as 1e400 and 1e-400,
+  give `#ERROR`.
+- Emacs Lisp, units, lists such as `[1,2]`, a time such as `1:30` in the
+  formula, and unknown functions and names are refused.
+- `#ERROR` stands where Emacs writes the formula (`1/0`), reads the start of a
+  text (`1,000`, `5 kg`) or reads `1:30` as a fraction.
+- A copy keeps the text. Emacs turns `10-12` into -2 and `007` into 7.
+- `"$1"=="x"` is true for the text x. Emacs needs `"(x)"`, which works here
+  too. `"$1"==""` is true for an empty cell.
+- A quoted text as the result is written without quotes. Emacs writes a list
+  of numbers.
+- Text and dates stay as they are under a format such as `;%.2f`.
+- An unused branch of `if` can hold text or a number with too many digits.
+- The words pi and e are numbers. `sin(pi);R` is 0.
+- A name from a row with `^` or `_` gives the value that was just calculated.
+  Emacs gives the value from before.
+- Column formulas run in the order of their numbers. Emacs runs `$10` before
+  `$2`. A message says so if a value differs.
+- A `#` in the first row that is the only mark leaves the title alone, and
+  rows with widths such as <10> are not calculated.
+- Zeros at the end are left out: `1/3+1/3+1/3` is `1.` and not `1.00000000`.
+- Formats use the calculated number. Emacs cuts it to 8 digits: `;%d` turns
+  1766836800123.5 into 1766836800000 there. With `;t%.4f`, Emacs shows two
+  digits and zeros.
+- A range can be written backwards: `$3..$2` is `$2..$3`. In Emacs it is
+  empty.
+- `@-I+vsum($1..$2)` adds. Emacs multiplies there, also with a minus sign.
+  Write `@-I + vsum($1..$2)` in files that you share.
+- `lookup` and `lookup_last` do not exist in Emacs.
+- Sums in column view are exact: 0.1 and 0.2 give 0.3. Emacs gives
+  0.30000000000000004. A mean shows 8 digits, and Emacs shows up to 17.
+- Half cents, percents and estimates go up in column view too: 1.005 with
+  `{$}` is 1.01, and 1 of 8 checked boxes is 13%. Emacs gives 1.00 and 12%.
+- A heading in column view uses the calculated values of the sums below it.
+  Emacs reads their text. With `{+;$%.2f}` it shows $0.00. With `{+;%.0f}` and
+  two sums of 1.4 below, it adds 1 and 1 and shows 2, and here 2.8 is shown as
+  3. The text in the file counts only if no heading below has a value, also
+  when `=` wrote it.
+- A summary `{X%}` counts a heading below as done only if all of it is done.
+  Emacs also counts 199 of 200, which it shows as `[100%]`.
+- Column view writes sums into the file only with `=`. Emacs writes them when
+  it opens the view.
+- Emacs refuses `&&0`. Write `&& 0` in files that you share.
+
+                                                           *straps-org-copies*
+Copies of a heading~
+
+When you paste a heading with an `ID` that another heading has too, the copy
+gets a new `ID`. The original keeps its own. This counts for the keys of
+Neovim, for `<Leader>oP`, and for a note (|straps-org-capture|) that takes the
+text of a heading. A heading that you cut keeps its `ID` at the first place
+where you paste it, and each further copy gets a new one. The original can be
+in this buffer, in an Org file that is open, in an open note or in a file of
+`files` and `notebooks`.
+
+- `DEPENDS` and `id:` links inside the pasted text lead to the new IDs. Links
+  from other places still lead to the original. If the text holds an ID twice,
+  links to this ID stay as they are.
+- If the original has an `AGENT`, the copy loses this property. Everything
+  else stays, also clock lines.
+- `u` takes back the paste and the new IDs in one step.
+- Text that a program, an agent or `:read` inserts is not changed.
+- Refile and archive move a heading, so it keeps its `ID`.
+
+The option `copy_ids = false` turns this off. `<Leader>oP` then refuses a copy
+in the file of the original.
+
+==============================================================================
+14. COLUMN VIEW                                       *straps-org-column-view*
+
+`<Leader>oK` or `:Org columns` shows the headings as rows and their properties
+as columns, in the window of the file. Opening it changes nothing in the file.
+`q` goes back. On a heading, the view shows it and the headings below it.
+Before the first heading, it shows the whole file.
+
+Name the columns in the file, or in the property `COLUMNS` of a heading: >
+    #+COLUMNS: %25ITEM(Task) %TODO %Effort(Time){:} %Cost{+;%.2f}
+<
+Each column is `%`, a width, the name of a property, a title in `()` and a
+summary in `{}`. Only `%` and the name are needed. A property `COLUMNS` counts
+for all headings below it, and its heading is then the top of the view.
+Without columns in the file, the option `columns.default` counts.
+`<C-x><C-o>` completes the names. Upper and lower case count as the same only
+for the letters a to z: `%öl` does not find `:Öl:`.
+
+These names are parts of a heading: ITEM TODO PRIORITY TAGS ALLTAGS SCHEDULED
+DEADLINE CLOSED TIMESTAMP TIMESTAMP_IA CATEGORY FILE BLOCKED CLOCKSUM
+CLOCKSUM_T. A heading without a priority shows the usual one. BLOCKED is
+always empty.
+
+------------------------------------------------------------------------------
+Summaries~
+                                                      *straps-org-summaries*
+`Σ` stands before a value that comes from the headings below.
+
+  +                      sum
+  $                      sum with two digits after the point
+  min max mean           smallest, largest and mean number
+  X                      `[X]` if all are checked, `[-]` if some are
+  X/ X%                  checked boxes as `[1/2]` or `[50%]`
+  :                      sum of times
+  :min :max :mean        shortest, longest and mean time
+  @min @max @mean        the same for ages such as `2d 3h`
+  est+                   sum of estimates such as `2-5`
+
+`{+;%.2f}` gives a format. Sums and the smallest and largest value are exact
+and complete: 19.99, 19.99 and 5.01 give 44.99. A mean shows 8 digits without
+a format. A half is rounded away from 0. A number with more than 34 digits
+gives `#ERROR`, see |straps-org-formula-decimals|. `=` writes the same text
+into the file.
+
+If a heading and those below it both have a value, the view shows the sum, and
+the last line names the value in the file. A value that is no number counts as
+0, and a message says so.
+
+------------------------------------------------------------------------------
+Keys in column view~
+                                                     *straps-org-column-keys*
+  h b <Left>     the field before
+  l w <Right>    the next field
+  0 ^            the first field
+  $              the last field
+  <CR>           change the value
+  n              the next state, priority or allowed value
+  p              the one before
+  <C-Space>      check or uncheck `[ ]`
+  a              change the allowed values
+  <              a narrower column
+  >              a wider column
+  +              a new column after this one
+  x              drop the column from the view
+  <M-h>          move the column left
+  <M-l>          move the column right
+  <M-j>          move the heading down
+  <M-k>          move the heading up
+  W              write the columns into the file
+  =              write the sums into the file
+  <Tab>          close or open the headings below
+  t              headings finished in 14 days
+  u              undo in the file
+  <C-r>          redo in the file
+  r              read the file and its columns again
+  o              go to the heading
+  q              back to where the view was opened
+  g?             the list of keys
+
+A count repeats the step of `n p <M-j> <M-k> u <C-r>`, and of the keys that
+move to a field, move a column or change its width. The changes of `3n` are
+one undo step.
+
+`<Leader>o` opens the actions that also work in the agenda, for the heading
+under the cursor.
+
+A session of |:mksession| opens the file in place of the column view, or an
+empty window if two files have that name. The agenda is not stored.
+
+The last line shows the whole value and the allowed values. They stand in a
+property with `_ALL`, such as `:Cost_ALL: 1 2 5`. With `:ETC` in it, other
+values are possible too.
+
+A change goes into the buffer of the file and is not saved: the header shows
+`unsaved`. You cannot change a sum: change a value below it. If the heading
+changed since it was drawn, or its value while a menu or a question was open,
+nothing is written, and a message says so. See |straps-org-keys|.
+
+`W` writes the columns where they came from, or as a new `#+COLUMNS` line
+below the comments and keywords at the top. The header shows `columns changed`
+until then.
+
+`=` writes the sums into the properties of the upper headings. It asks first,
+with the number of headings that change. If the file changes during the
+question, nothing is written. One undo takes all of them back. A sum changes
+in the view at once, and in the file only with this key.
+
+`t` counts days by `CLOSED`, and needs a window of 60 columns. `‹2` and `3›`
+in the header count the columns that do not fit. The column ITEM stays. Below
+40 columns of width, one other column is shown beside it. Two windows on one
+view have the same columns and folds, and each shows as many columns as fit.
+
+------------------------------------------------------------------------------
+A table of properties in the file~
+                                                    *straps-org-column-block*
+`<Leader>owv` inserts a block, and `<Leader>ou` in it writes the table: >
+    #+BEGIN: columnview :hlines 1 :id local
+    #+END:
+<
+  :id               `local`, `global`, `file:NAME` of one of your files, or
+                    the ID of a heading
+  :match            only headings that match (|straps-org-match|)
+  :maxlevel         the deepest level
+  :hlines           `t` for a line above each heading, or a number for those
+                    up to this level
+  :vlines           `t` adds a row that gives lines between the columns in
+                    exports of Emacs
+  :skip-empty-rows  `t` leaves out headings with nothing but a title
+  :exclude-tags     leaves out headings with these tags
+  :indent           `t` indents the titles by level
+  :link             `t` makes links of the titles
+  :format           the columns, in place of `#+COLUMNS`
+
+`:formatter` names a function of Emacs, so it is refused.
+
+==============================================================================
+15. LINKS                                                   *straps-org-links*
+
+`<CR>` and `gx` open the link here, `<Leader>oil` inserts or changes one, and
+`<Leader>oB` lists the headings that link here. `<C-o>` goes back.
+
+  [[*Title]] [[#custom-id]] [[id:…]] [[name]]       in Org files
+  [[file:notes.org::*Title]] [[file:a.lua::12]]     in other files
+  [[https:…]] [[mailto:…]] [[doi:…]]                in another program
+  [[help:options]]                                  in Neovim's help
+  [[straps:session#3]]                              turn 3 of a session
+  [[attachment:plan.pdf]]                           by DIR or ID
+  [fn:1]                                            footnotes
+
+A link never runs a command: `shell:` and `elisp:` are refused. A link to a
+program asks before it opens it.
+
+                                                       *straps-org-link-types*
+Your own types~
+>lua
+    link_types = {
+      issue = 'https://example.com/issues/%s',
+      note = {
+        about = 'my notes',
+        follow = function(path, here) vim.print(path) end,
+        complete = function(done) done('found-text', 'about it') end,
+      },
+    }
+<
+`%s` is the text after the colon, and `%h` the same text encoded for an
+address.
+
+==============================================================================
+16. SOURCE BLOCKS                                          *straps-org-source*
+
+`<Leader>o'` opens the block under the cursor in a buffer with the filetype
+of its language, so its tools work there.
+
+                                                           *straps-org-tangle*
+`<Leader>ovt` writes the blocks with a `:tangle` target to their files, and
+`<Leader>ovb` only the block here or the blocks of this heading. A question
+lists the files first, each as new, changed or unchanged. A target that is
+open with unsaved changes is not written.
+
+Header arguments for tangling: `:tangle`, `:mkdirp`, `:noweb`, `:noweb-ref`,
+`:noweb-sep`, `:noweb-prefix`, `:padline`, `:shebang` and `:tangle-mode`. They
+come from the option `source.headers`, the property `header-args`, the
+property `header-args:LANGUAGE` and the block, and the last one counts.
+
+                                                              *straps-org-run*
+Run a block~
+
+  <Leader>ovv   Run the block here.
+  <Leader>ova   Run all blocks of this heading and of those below it. Above
+                the first heading, run the blocks there.
+  <Leader>ovk   Stop the running block of this file.
+  <Leader>ovo   Show the output of the last block that ended by itself.
+  <Leader>ovx   Show what would run, and run nothing.
+  <Leader>ovr   Remove the result here. Its caption and name lines stay.
+
+The result goes below the block, after `#+RESULTS:`. `u` takes it back, and
+the file is not saved. While a block runs, its first line shows the time. Each
+file can run one block at a time.
+
+                                                     *straps-org-run-question*
+A question comes before each run, also with `:eval yes`. It names the program,
+the folder, the place of the result, each file and folder that is made or
+replaced, and the header arguments that are not used. It says if the file of
+`:file` is open in Neovim with unsaved changes. Then it shows the whole text
+that bash gets. `y` runs it, and counts when all of the text was on the
+screen, as in |straps-org-question|. If the block or these facts changed
+meanwhile, nothing runs and the question comes again. A protected file for the
+result has a question of its own.
+
+`<Leader>ova` asks once for all blocks and names those that it skips. A block
+that needs the result of an earlier one asks again at its turn. The first
+block that fails or is stopped ends the row.
+
+Your login profile runs first. After `y`, the code can do everything that you
+can do. Read the whole text of a block that somebody else or an agent wrote.
+
+No tool for agents runs a block, and straps-org refuses a run while a tool of
+an agent is at work. An agent that may run shell commands or Lua can run the
+same code without straps-org.
+
+                                                    *straps-org-run-languages*
+Languages~
+
+  sh bash shell zsh fish   the shell of this name, and bash for `shell`
+  python py                python3
+  js javascript            node
+  ruby perl awk            the program of this name
+  lua                      lua, or luajit without it
+  R                        Rscript
+  go                       go run
+  C cpp C++ rust           cc, c++ or rustc, and then the program it made
+
+bash must be installed for all of them. `:checkhealth straps-org` lists the
+programs that it finds. Name another program in `source.run`; a file cannot
+choose it. C and C++ code without `main` gets one. Emacs Lisp does not run.
+
+                                                      *straps-org-run-headers*
+Header arguments for a run~
+
+  :results       What to write, see |straps-org-run-results|.
+  :var           `x=3 s="text" t=NAME`. NAME is a table, list or text, or a
+                 block whose result is in the file. `NAME[2,1]` is a cell, and
+                 `NAME[0:2]` are rows, counted from 0.
+  :noweb         `yes`, `eval`, `no-export`, `strip-export` and `strip-tangle`
+                 put other blocks in the place of <<name>>.
+  :prologue      Text before the code.
+  :epilogue      Text after the code.
+  :dir           The folder. Without it, the folder of the Org file.
+  :mkdirp        `yes` makes the folders of `:dir` and `:output-dir`.
+  :cmdline       Arguments for the program.
+  :stdin         The name of a table, list or text for the input.
+  :file          Write the output to this file, and a link into the Org file.
+  :file-ext      The same, with the name of the block and this extension.
+  :file-desc     The text of the link.
+  :file-mode     The mode of a file that this run wrote, such as `o755`.
+  :output-dir    The folder for `:file`.
+  :sep           The sign between the cells of a table in `:file`.
+  :wrap          The block around the result, such as `quote`.
+  :colnames      `no` gives the first row of a table to the code too.
+  :hlines        `yes` gives the lines of a table to the code too.
+  :eval          `no` and `never` stop the block.
+  :includes      For C and C++, as are the four below.
+  :defines       A `#define`.
+  :flags         For the compiler.
+  :libs          For the compiler, at the end.
+  :main          `no` adds no `main`.
+
+`:var` works in the shells, python, js, ruby, perl, lua and R. The question
+names every other header argument, such as `:async`, as not used.
+
+These stop the block: `:session` (except `none`), `:cache yes`, `:post`,
+`:rownames`, Emacs Lisp as a value, and `:python`, `:ruby`, `:perl`, `:cmd`,
+`:compiler` and `:interpreter`, because a file cannot choose the program.
+`#+call:` lines and code in a line such as `src_sh{…}` do not run.
+
+                                                      *straps-org-run-results*
+Results~
+
+Of each line, the last word counts:
+
+  Read        output value
+  Kind        file list vector table scalar verbatim
+  Form        raw html latex org code pp drawer link graphics
+  Handling    replace append prepend silent none discard
+
+`output` is the usual one and takes what the code prints. `value` takes the
+value of python, js and perl; python and js need `return`. In a shell, `value`
+is the output, as a table if it has several lines. Words from
+`source.headers`, `header-args` and the block are joined by these lines, also
+for export and tangle.
+
+Up to nine lines are written with `: `, and more as an example block. `raw`,
+`drawer`, `code` and `org` stand in a `:results:` drawer. `silent`, `none` and
+`discard` write nothing into the Org file. A result that would change headings
+or settings of the file becomes an example block. Over `source.most_lines`,
+the rest is only in the output window.
+
+The next run replaces only what looks like a result: a table, a list, `: `
+lines, an example or export block, the drawer `results`, the block of `:wrap`,
+or a line with one link. A source block below `#+RESULTS:` is replaced only if
+`code`, `org` or `:wrap src` asks for its language. Other text stays. Leave a
+blank line between a result and a table, list or `: ` lines of your own.
+
+A `#+TBLFM:` line below a result table stays if the new result is a table too,
+and `append` puts its rows above that line. The run does not calculate the
+formulas. If the new result is not a table, or if you remove the result, the
+line is removed and a message shows it.
+
+Files and pictures~
+
+`:file` gets the output byte for byte, and a table with `:sep` or a tab. For a
+picture that the program writes itself, use `:results file link` or
+`graphics`. Empty output does not replace a file, and neither does a run that
+failed. If the program wrote the file, its output goes to the output window.
+Text does not replace a png, jpg, gif, webp, bmp, tif or ico picture. It does
+replace an svg or pdf file.
+
+                                                       *straps-org-run-limits*
+Limits of a run~
+
+- A block ends after `source.timeout` seconds or 16 MiB of output. Then, and
+  after a stop, its output is dropped and the earlier result stays.
+- A block that fails keeps the earlier result too. The output window shows
+  its messages.
+- `<Leader>ovo` shows the output of the last run that ended by itself, with
+  its time. If a later run was stopped or took too long, it says so.
+- Stop and the time limit kill the program at once, so its own cleanup does
+  not run. A program that the code sent to the background with its output
+  redirected lives on after the block ended.
+- Quitting Neovim ends the block. If Neovim itself is killed (SIGKILL), the
+  block runs on, and its private folder `straps-org-…` stays in the folder for
+  temporary files.
+- With Straps, its guards can refuse a run or change its output.
+- The code with its variables and input can have 100,000 bytes.
+- With `:stdin`, python and js do not find modules beside the Org file, except
+  with `:results value`.
+
+Different from Emacs~
+
+- `output` is the usual result, also for python. For `value` everywhere, set
+  `source.headers = { results = "value" }`.
+- `raw`, `code` and `org` stand in a drawer, so that the next run can replace
+  them.
+- A failed block keeps the earlier result.
+- `value` in a shell is the output, and not the exit code.
+- A header row of a table comes back on a result with as many columns.
+- There are no sessions, no `:cache` and no calls.
+
+==============================================================================
+17. EXPORT                                                 *straps-org-export*
+
+`<Leader>oe` exports the file, and `<Leader>oE` the heading here. In a
+command: `:Org export html`, with `open` to open the result, and with `buffer`
+to see it in a buffer (html, md, txt and ics).
+
+Without a window (`nvim --headless`), name the format. If an export has not
+written its file when Neovim ends, the exit code is 1, or the code that you
+gave with `:cq`. After such an export, `:cq 0` gives 1 too. A later export of
+the file with the same command that writes its file clears this. The programs
+run in the background, so wait for the file before `:qa`: >sh
+    rm -f talk.docx
+    nvim --headless talk.org "+Org export docx" \
+      "+call wait(60000, {-> filereadable('talk.docx')})" \
+      "+qa"
+<
+  html  h   HTML
+  md    m   Markdown
+  txt   t   Plain text
+  ics   i   Calendar
+  docx  d   Word, with pandoc
+  odt   o   OpenDocument, with pandoc
+  epub  u   EPUB, with pandoc
+  tex   l   LaTeX, with pandoc
+  rst   r   reStructuredText, with pandoc
+  pdf   p   PDF, with pandoc and pdflatex (|straps-org-pdf|)
+
+`#+title`, `#+author`, `#+date`, `#+language`, `#+options`, `#+include`,
+`#+macro`, `#+toc`, `#+caption`, `#+attr_html`, `#+attr_latex`,
+`#+export_file_name` and the properties `EXPORT_…` count.
+
+                                                         *straps-org-programs*
+Without pandoc or pdflatex~
+
+The menu shows "needs pandoc" beside these formats. For a PDF, straps-org
+offers a web page in place of it, which your browser can print to a PDF.
+Install the programs from https://pandoc.org/installing.html and
+https://www.latex-project.org/get/, with your package manager, or with the
+option `exportPrograms` of the Nixvim module. Name a program outside `PATH`
+in `export.pandoc` or `export.latex`. pandoc must have the option --sandbox.
+
+                                                              *straps-org-pdf*
+Questions before a PDF~
+
+The first PDF of a file asks whether you trust the file, and each file that it
+includes, because LaTeX will process their text. A file from somebody else can
+hold text that makes LaTeX read files that you can read, and put them in the
+PDF. "Make the PDF" is remembered for the paths of these files, also after a
+restart. A moved or renamed file and a new include ask again. "Cancel" writes
+nothing. A Neovim without a screen cannot ask, and makes a PDF only of files
+that you trust already: make the PDF once in a Neovim with a window.
+
+The answer counts for the path, and not for the text. If somebody changes or
+replaces a file that you trusted, the next PDF does not ask.
+
+The tools for agents (|straps-org-tools|) cannot make a PDF or answer this
+question. These tools and the file tools of Straps ask you each time before
+they change the list of trusted files. An agent that may run shell commands or
+Lua can change this list without that question.
+
+A file with its own LaTeX code asks again, because this code can read files
+that you can read, and put them in the PDF. "Run it" uses the code, "Leave it
+out" exports without it, and "Cancel" writes nothing. The answer counts for
+the same code until Neovim ends. Give "Run it" only to code that you know.
+
+pdflatex runs without a shell, in a folder of its own. The whole export may
+take 120 seconds.
+
+                                                        *straps-org-exporters*
+Your own formats~
+>lua
+    exporters = {
+      s = {
+        about = 'slides', name = 'slides',
+        run = function(document, write)
+          return write.markdown(), 'md'
+        end,
+      },
+    }
+<
+The key is one letter for the menu. `run` returns the text and the file
+extension. Without a text nothing is written. `write` has `markdown()` and
+`html()`.
+
+==============================================================================
+18. REMINDERS                                           *straps-org-reminders*
+
+With `remind = true`, a small window shows tasks and dates 10 minutes ahead
+and on time. `<Leader>owr` goes to the heading. After the computer slept, the
+missed reminders of the last 24 hours are shown.
+
+Each open Neovim shows them. Turn reminders on in one only.
+
+                                                             *straps-org-cron*
+Without an open Neovim~
+
+Run this each minute, for example with cron: >
+    * * * * * nvim --headless -c "lua require('straps-org.remind').cron()"
+<
+It loads your configuration, which must call setup(). It shows the reminders
+with notify-send or terminal-notifier, or prints them. `remind.active` does
+not matter here. cron often has a short `PATH` and no address of the desktop.
+If nothing appears, write the full path of nvim, and set
+`DBUS_SESSION_BUS_ADDRESS` in the crontab.
+
+To check it, give a heading a date for the next minute and run the command by
+hand in that minute.
+
+==============================================================================
+19. COMPLETION AND LANGUAGE SERVER                     *straps-org-completion*
+
+'omnifunc' completes states, tags, properties, `#+` words, links, blocks,
+LaTeX symbols, dates, functions in `#+TBLFM` and names in `#+COLUMNS`: press
+`<C-x><C-o>`.
+
+blink.cmp: >lua
+    sources = {
+      per_filetype = { org = { 'org' } },
+      providers = {
+        org = { name = 'Org', module = 'straps-org.completion.blink' },
+      },
+    }
+<
+nvim-cmp: >lua
+    local cmp = require('cmp')
+    cmp.register_source('org', require('straps-org.completion.cmp').new())
+    cmp.setup.filetype('org', { sources = { { name = 'org' } } })
+<
+                                                              *straps-org-lsp*
+A language server inside Neovim gives symbols of the file and of all files,
+definition, references, hover, completion and rename. Rename on a title, a
+`#+name` or a `CUSTOM_ID` also changes the links to it in your files. The
+changes stay in the buffers until you save them, for example with |:wa|.
+The server runs no other program. `server = false` turns it off.
+
+'formatexpr' fills paragraphs and aligns tables: use `gq` and `gw`.
+
+==============================================================================
+20. AGENTS                                                 *straps-org-agents*
+
+`<Leader>oma` on a heading gives it to an agent. A new session opens with the
+heading and everything below it as its first message. The file gets the
+properties `ID` and `AGENT`, a clock line, and the state from
+`agents.states`.
+
+                                                         *straps-org-question*
+The question~
+
+Before an agent starts, a window shows the file, the directory, the session,
+the model, the tools, the budget and the exact text of the first message.
+From your heading, only the clock lines, the logbook, `AGENT`, `AGENT_LAST`,
+`LAST_REPEAT` and the usage properties are left out. Straps also sends its own
+system prompt, which stands at the top of the session.
+
+  y     Start. It counts when all of the text was on the screen. Until then
+        it goes to the first part that you have not seen, and the footer says
+        how much is left.
+  n     Do not start. `q` and `<Esc>` do the same.
+
+A part counts as seen after 0.2 seconds. A jump with `G` or a search adds only
+what it shows. If the heading changes meanwhile, the question comes again.
+
+While it works~
+
+The heading shows its state, the time, the tokens and what the agent asks.
+
+  <Leader>omy   Allow what the agent asks. This counts only when the whole
+                request was on the screen for half a second. For a file edit
+                or a longer request it opens the review of Straps.
+  <Leader>omn   Deny it.
+  <Leader>omo   Open the session. A question of the agent is answered there.
+  <Leader>oms   Stop the agent and its child sessions.
+  <Leader>omc   Let a stopped or finished agent go on with the heading.
+  <Leader>omr   Take the heading back.
+  <Leader>oml   All agents: waiting, running, finished today, and those that
+                are not in this Neovim.
+
+If the cursor is on a property drawer whose `ID` or `AGENT` differs from that
+of the heading above, or on the planning line above or the logbook below such
+a drawer, as after you delete a heading line, these keys only show a message,
+except `<Leader>omo` and `<Leader>oml`.
+
+At the end, the heading gets the requests and tokens in the properties of the
+option `usage_properties`, the clock line is closed, and a run that failed or
+was stopped leaves a note. `≥` before a number means that at least so much was
+used.
+
+The heading stays with the agent until you set it to a done state or take it
+back. `AGENT` then becomes `AGENT_LAST`.
+
+                                                            *straps-org-plans*
+Plans~
+
+A plan is a list of headings whose agents start one after another. You read
+all of it in one question, and one yes starts the first step. Write the
+headings, and `DEPENDS` at each one that waits for another: >
+    #+PROPERTY: BUDGET 200000
+    * TODO Fix the parser
+    Dates such as 31.02. are accepted. Refuse them.
+    * TODO Write the release notes
+    :PROPERTIES:
+    :DEPENDS: previous
+    :END:
+    One paragraph about the fix.
+<
+Press `<Leader>omp` on one of them, read the question to its end, and press
+`y`. The agent of "Fix the parser" starts. When it has set its heading to
+DONE and its run has ended, the agent of "Write the release notes" starts by
+itself. It is told to read the first heading before it begins.
+
+  <Leader>omp   Show the plan and ask for your yes. It takes the headings that
+                `DEPENDS` connects with this one. If there are none, it takes
+                those below it, and before the first heading the whole file.
+                If none of them has `DEPENDS`, it shows the running plan.
+  <Leader>omx   End the plan. An agent that works goes on with its heading.
+
+The agenda does not have these two keys yet, and it does not show the texts of
+a plan. Press `<Leader>omp` in the Org file.
+
+                                                          *straps-org-DEPENDS*
+`DEPENDS` holds words with spaces or commas between them:
+
+  previous   The nearest earlier heading with a state, on the same level and
+             below the same parent. If there is none, nothing starts.
+  ID         The heading of this file with this `ID`.
+  user       The plan pauses before this step for another yes.
+
+The headings below do not inherit it, and a `#+PROPERTY` line cannot give it.
+Without a running plan, the heading shows "after TITLE" or "after your yes".
+
+Only you change `DEPENDS`. The `org_*` tools refuse each change of it, also at
+a heading that the agent adds. If `TOOLS` allows the kind `edit`, the file
+tools of Straps can change it. A change of a later step pauses the plan.
+
+Each step needs a state and a `BUDGET`, its own or one from above
+(|straps-org-BUDGET|). It must not have an agent, a repeating date, `COMMENT`
+or the archive tag, and no other step may stand above or below it in the
+outline. If something is wrong, nothing starts, and one message names the
+first four headings with their lines. A wrong `DEPENDS` anywhere in the file
+counts too.
+
+                                                    *straps-org-plan-question*
+The question of a plan~
+
+It shows, from top to bottom:
+- what `y` starts, the number of steps, and the sum of their budgets
+- each heading with its place in the order. Headings that are done get no
+  agent
+- the file, the directory, headings that get a new ID, and headings with
+  `DEPENDS` that are not in this plan
+- for each step the warnings, the model, the tools, the budget, and the whole
+  text that its agent gets
+
+As for a single heading, `y` counts when all of the text was on the screen
+(|straps-org-question|). Before each start, the plan compares the later steps
+with what you saw: their text with the headings below, `TOOLS`, `MODEL`,
+`BUDGET`, `DEPENDS`, and their order. One thing may differ: a counter such as
+[1/2] in a heading or a list item, if it shows the number that straps-org
+counts there. The same characters in other text always count as text.
+
+A warning says that a step can run commands and a step that `DEPENDS` names
+can use the network, itself or with `exec`. A web page could hold harmful
+text, the first agent could write it below its heading, and the second agent
+could read it and run a harmful command. To avoid this, leave `net` and `exec`
+out of `TOOLS` of the first step, or `exec` out of `TOOLS` of the second.
+
+                                                     *straps-org-plan-running*
+While the plan runs~
+
+One step works at a time. A step is finished in two cases:
+- Its agent, or a child session of it, sets the heading to DONE, and the run
+  ends without an error or a stop.
+- You set the heading to DONE. While its agent works, the plan waits for the
+  end of the run. If that run fails, the plan pauses.
+
+The next step starts 2 seconds after the last change. Until then it shows
+"next, " and the cause:
+
+  TITLE is at work
+  the result of TITLE is being saved
+  the session of TITLE is working
+  save the file first
+  when you are in Normal mode
+  after the open question
+  when you are in FOLDER
+  the Org files are being read
+  the file is being changed
+
+The session of a finished step works again if you send it a message. The next
+step then waits for its end, and for the end of its child sessions.
+`<Leader>omc` and `<Leader>oma` at a step refuse as long.
+
+If a cause holds the plan for 10 seconds, one message names it. FOLDER is the
+directory of Neovim or of the window when you said yes. Go back to it with
+|:cd| or |:lcd|.
+
+At the end, a message gives the number of steps, the tokens and the time.
+
+                                                       *straps-org-plan-pause*
+When the plan pauses~
+
+A step that fails stops all later steps, also those that do not depend on it.
+The heading that causes the pause shows `◆` with the reason and a key, without
+`<Leader>o`. The later steps show "paused at TITLE", and a message names the
+file. Go to the heading with `◆` first, because the keys act on the heading at
+the cursor.
+
+"repair line 14, then press mp" means that `<Leader>omp` would refuse now,
+because something at that line is wrong. The message says what. "save the
+file, then this DONE counts" means that you set the heading to DONE and did
+not save it yet. "save the file, then press mp" means that the file has other
+changes that are not saved.
+
+  ◆ failed
+  ◆ stopped
+  ◆ budget used up
+        `<Leader>omc` tries again, with a new full budget. If you wrote to an
+        earlier step and it works, wait for its end first. Or set the heading
+        to DONE yourself. If it is DONE already, the text says that this DONE
+        does not count, because the run did not end well. Look at the result.
+        `<Leader>omp` then goes on with the next step.
+  ◆ ended without DONE
+        The agent stopped working and left the heading open. `<Leader>omo`
+        opens its session, where you can read its answer and reply. If the
+        session is closed or its budget is used up, `<Leader>omc` continues.
+        Or set the heading to DONE yourself. If the text says that the state
+        is from the plugin, `agents.states` wrote it and not the agent.
+        `<Leader>omp` then goes on.
+  ◆ taken back
+        You took the heading from its agent. `<Leader>omp` starts it again, or
+        set it to DONE.
+  ◆ dropped
+  ◆ set to WORD
+        The heading has a done state that does not mean finished, such as
+        CANCELLED or FAILED. `<Leader>omp` goes on without it, or set it to
+        DONE.
+  ◆ repeats, so it cannot be DONE
+        Remove the repeater from the date, then set the heading to DONE.
+  ◆ opened again
+  ◆ DONE, not set by you
+  ◆ DONE, not set by you or its agent
+        Somebody else changed the state. Look at the heading. `<Leader>omp`
+        goes on after a DONE, and gives an open heading an agent again. A DONE
+        that the agent wrote with a shell command into an open file is shown
+        like this too.
+  ◆ has an agent outside the plan
+  ◆ had an agent outside the plan
+        `<Leader>omr` takes the heading back when that agent has ended. Then
+        `<Leader>omp` goes on.
+  ◆ WHAT changed since your yes
+  ◆ the ID of "TITLE" is not in this file
+  ◆ the ID of "TITLE" is in this file twice
+        A later step is not as you saw it. WHAT is the line in the file, or
+        for example TOOLS, COMMENT or "the order of the steps". `<Leader>omp`
+        shows the step as it is now. If you undo the change, the plan goes on
+        by itself. If an ID is there twice, for example after you copied a
+        heading with `copy_ids = false`, the message names both lines. Delete
+        the ID at one of them.
+  ◆ waits for your yes
+        The next step has the word user. `<Leader>omp` asks for your yes.
+  ◆ any other message
+        The next step cannot start. Repair what the message names, then press
+        `<Leader>omp`.
+
+`<Leader>omp` starts nothing without its question, which shows the rest of the
+plan as it is in the file now. If all steps are done, its yes ends the plan.
+
+                                                      *straps-org-plan-limits*
+What a plan does not do~
+
+- It does not run steps at the same time.
+- It does not outlive Neovim. If you quit, the agent stops and nothing starts
+  the plan again. In the next Neovim, `<Leader>omr` on the heading that was at
+  work takes it back after a question. Then press `<Leader>omp`. Headings that
+  are DONE get no agent.
+- There is one plan at a time. A yes for headings of another plan ends the
+  first one, and its agent goes on.
+- `BUDGET` counts for each step. After it is used up, `<Leader>omc` gives the
+  step a new full one, so a step can use more than the sum in the question.
+- It cannot always tell who set DONE. If an agent, for example of another
+  session with the `lua` tool, writes DONE into the open buffer without saving
+  it, and you save the file, the plan takes this DONE for yours. The `org_*`
+  tools do not cause this.
+- It cannot stop shell commands. An agent that may use `exec` can change the
+  file, and a command that reaches the socket of Neovim can answer for you.
+  Leave `exec` out of `TOOLS` (|straps-org-agent-limits|) to prevent this.
+
+                                                  *straps-org-agents-restart*
+After Neovim closed~
+
+Assignments live in the Neovim that started them. If you quit Neovim or close
+its terminal during a run, the agent stops. The usage, a note and the end of
+the clock line are written. If Neovim crashes or is killed, the usage of the
+run is lost and its clock line stays open.
+
+In the next Neovim, the heading is listed as "not in this Neovim".
+`<Leader>omc` continues it and `<Leader>omr` takes it back. Both ask when an
+open clock line should end. Another Neovim may still work on the heading, and
+the question says so.
+
+If the session of the heading is not open, `<Leader>omc` starts a new one. It
+gets the heading and not the earlier conversation.
+
+If several sessions of the heading are open and no agent was assigned to it in
+this Neovim, `<Leader>omc` and `<Leader>omo` show a list, the newest session
+first. A line has the start of the session, the beginning of its last message,
+and the file if the session was used for a heading in another file. Your
+choice counts for this heading until its next run.
+
+If the session was used for a heading with this ID in another file, the
+question of `<Leader>omc` names it: last used for "TITLE" in FILE.
+
+After you move a heading to another file, the keys find its agent there. At a
+copy in another file they do not, as long as the first heading is in its file.
+
+==============================================================================
+21. LIMITS FOR AGENTS                                *straps-org-agent-limits*
+
+Properties of a heading limit its agent. They are read when it starts, and
+again when you continue the heading.
+>
+    * TODO Check the changelog
+    :PROPERTIES:
+    :TOOLS: read net org_update
+    :MODEL: claude-sonnet-5-6
+    :BUDGET: 200000
+    :END:
+<
+                                                       *straps-org-TOOLS*
+`TOOLS`   The kinds of tools that the agent may use, or names of tools. The
+          kinds are read, agent_tool, edit, delete, exec, net and spawn. `lua`
+          and `define` cannot be allowed here.
+          Tools that are allowed still ask as usual in Straps.
+                                                       *straps-org-MODEL*
+`MODEL`   A name from `agents.models`. The nearest one counts. A child session
+          can use another one.
+                                                       *straps-org-BUDGET*
+`BUDGET`  Tokens, with all child sessions, counted from your last yes.
+          `<Leader>omc` starts the count again. The agent stops after the
+          answer that crosses it, so it can use somewhat more.
+
+A heading above limits the headings below it too, and so does a line such as
+`#+PROPERTY: TOOLS read`. Of several `TOOLS` only what is in all of them is
+allowed, and the smallest `BUDGET` counts. A wrong word, or a setup file that
+cannot be read, stops the start, and a message names it.
+
+With `TOOLS` or `BUDGET`, tools of the kinds lua and define are refused, and
+the tools cannot change session files, with the gaps in |straps-org-limits|.
+
+The `org_*` tools refuse to change the limits, `AGENT` or a running clock. If
+the kind `edit` is allowed, the file tools of Straps can change these lines.
+The present run keeps its limits. Check Tools and Budget in the question
+before you continue the heading or start it again.
+
+These limits are not a sandbox. If `exec` is allowed, a shell command can
+read and change files, use the network and start programs. A command that
+reaches the socket of Neovim can also change the limits. The question warns
+about `exec`.
+
+==============================================================================
+22. TOOLS FOR AGENTS                                        *straps-org-tools*
+
+setup() registers these tools in Straps, for every session:
+
+  org_read      Read a file, or a heading with everything below it.
+  org_search    Find headings by tags, state, properties or words.
+  org_agenda    Read what is planned, due and late.
+  org_edit      Replace exact text.
+  org_patch     Replace ranges of lines.
+  org_update    Change state, title, tags, dates, properties, a note,
+                the text or list items of a heading.
+  org_insert    Add a heading.
+  org_move      Move a heading, also to another file.
+  org_archive   Move a finished heading to the archive.
+  org_capture   Write down a finding that links to the session.
+
+They read and change only files in `files`, in `notebooks` and the file of
+the agent's own heading. They change only UTF-8 files with unix or dos line
+endings. A path that Straps protects asks you each time. The file tools of
+Straps follow the rules of Straps, and not these.
+
+`org_edit` needs the exact old text, and `org_patch` the old lines or the
+revision of the file. `org_update` compares the part that it changes, and a
+note needs no revision. `org_move` and `org_archive` compare the heading with
+everything below it. If the compared part changed, the edit is refused.
+
+An edit is saved at once if the buffer had no unsaved changes. Otherwise it
+stays in the buffer, and the agent is told to ask you to save. In the folder
+`notebooks`, the edit is saved together with your unsaved changes.
+
+These edits do not run the save autocommands of other plugins. `u` takes an
+edit back if the file was open when the agent changed it. An edit of a file
+that was not open has no undo step.
+
+                                                        *straps-org-notebooks*
+Notebooks~
+
+A notebook is an Org file in the folder `notebooks` that you and sessions
+write together. straps-exoskeleton registers these tools, for every session:
+
+  org_start        Make a notebook, show it and subscribe the session. A name
+                   that is taken gets a number.
+  org_open         Open the notebook with this name, or make it, and
+                   subscribe.
+  org_list         List the notebooks and the sessions that get notices.
+  org_subscribe    Get a notice when the notebook is saved.
+  org_unsubscribe  End these notices.
+
+`name` is the name without `.org`, and `dir` a folder inside `notebooks`. The
+tools refuse a folder outside it, and links to files or folders. `org_open`
+refuses a notebook that was deleted while a buffer still holds its text.
+`org_subscribe` refuses a file that is missing or is not UTF-8. `org_list`
+shows files in the folder itself, and none in the folders below it.
+
+                                                          *straps-org-notices*
+When you save a notebook, or an agent changes it with an `org_*` tool, the
+other subscribed sessions get a notice with the changes, and an idle session
+starts a run (|straps-collab-hooks|). To end the notices, ask the agent to
+call `org_unsubscribe`, or delete the buffer of the session. They end too when
+you quit Neovim, and when the notebook is deleted or renamed to a place
+outside `notebooks`.
+
+The commands |:StrapsCollab| and |:StrapsCollabOpen|, the template and tools
+for goals, and the text about goals for agents belong to straps-exoskeleton
+(|straps-collab|).
+
+==============================================================================
+23. LUA FUNCTIONS                                             *straps-org-api*
+>lua
+    local org = require('straps-org.api')
+    for _, task in ipairs(org.search('work/!')) do
+      print(task.title, task.planning.deadline)
+    end
+    local task = org.current()
+    local ok, problem = task:set({ state = 'DONE', tags = { 'paid' } })
+<
+Functions that change something save the file, except when it is open with
+unsaved changes. They return a value, or nil and a message. `refile`,
+`archive` and `delete` return false or nil and a message. If the change was
+made and not saved, the message comes after the value.
+
+`file`, `files`, `find`, `search` and `export` wait up to about 3 seconds if
+they need files that are not read yet (|straps-org-reading|). If files are
+still missing after that, a message comes as the second value: `files` and
+`search` return what is read so far and the message, and the others nil and
+the message. Without a message, `files`, `search` and a `file` or `find` that
+finds something return one value. Write `local list = org.files()` before you
+pass the list to a function such as `table.insert`, because a second value
+would be an argument too.
+
+  file(path)               A file, or nil if it is not one of your Org files.
+  files()                  All files in `files` and `notebooks`, and open Org
+                           files.
+  current()                The heading at the cursor, also in the agenda.
+  find(place)              A heading by ID, or by a table with `path` and
+                           `title`, `id` or `address`. Nil if there is none.
+                           `title` is a list for a heading below another one:
+                           `{ 'One', 'Kid' }`.
+  search(match, options)   A list of headings (|straps-org-match|).
+  agenda(view)             Open the agenda of the week, or a table with
+                           `parts` as in |straps-org-views|. It takes no name.
+  capture(key, options)    Start a note with a template.
+  export(path, format)     The text of the file as html, md, txt or ics.
+  on(name, run)            Listen to an event (|straps-org-events|).
+  options()                A copy of the options.
+
+A file has the fields `path`, `lines`, `headings` and `states`, and these
+functions:
+
+  at(line)                 The heading of a line.
+  insert(lines, place)     Add a heading: place is "first" or "last".
+
+A heading has the fields title, state, done, level, line, priority, tags,
+all_tags, category, archived, commented, planning, properties, parent,
+children, file, path.
+
+  text() body()              The lines with all headings below; its own text.
+  property(name)             The value of a property.
+  set(fields)                state, title, tags, priority, deadline,
+                             scheduled, closed, properties.
+  set_property(name, value)  Without a value the property is removed.
+  set_body(lines)            Replace its own text.
+  add_note(text)             Write a note into the log.
+  clock_in()                 Start the clock.
+  clock_out(note)            Stop it.
+  shift(delta, whole)        Change the level, with everything below.
+  insert(lines, place)       Add a heading below. Returns the first one.
+  ensure_id()                The ID, made if there is none.
+  link(from)                 A link to it, for the file `from`.
+  refile(target)             Move it to a heading or to the path of a file.
+  archive()                  Move it to the archive.
+  delete()                   Delete it with everything below.
+  open()                     Go to it.
+  reload()                   Read it again.
+
+A heading is not valid any more after refile, archive or delete.
+
+==============================================================================
+24. EVENTS                                                 *straps-org-events*
+
+`User` autocommands. `require('straps-org.api').on(name, run)` calls
+`run(data)` for each one that has a short name here.
+
+  StrapsOrgChanged   changed    An action, an agent or a function changed a
+                                file. `changes` lists what.
+  StrapsOrgState     state      A heading got another state.
+  StrapsOrgLevel     level      A heading got another level.
+  StrapsOrgNote      note       A note was written.
+  StrapsOrgClock     clock      `kind` is in, out or cancel.
+  StrapsOrgCaptured  captured   A note was kept: `path`, `title`, `line`.
+  StrapsOrgReminder  reminder   `reminders` lists them.
+  StrapsOrgIndexed   indexed    The files were read.
+  StrapsOrgAgent                An agent's heading changed: `id`, `session`.
+
+State, level, note and clock events have `path`, `buf`, `actor`, `title`,
+`from` and `to` where they fit. They come from actions, agents and functions.
+Text that you type or change by hand sends none.
+
+==============================================================================
+25. HIGHLIGHT GROUPS                                   *straps-org-highlights*
+
+The colors come from your color scheme, and from straps-eyecandy if it is
+installed. A group that you set yourself stays.
+
+  StrapsOrgAsk              StrapsOrgAskDim           StrapsOrgAskText
+  StrapsOrgBold             StrapsOrgChosen           StrapsOrgCode
+  StrapsOrgDate             StrapsOrgDim              StrapsOrgEntity
+  StrapsOrgFaint            StrapsOrgHigh             StrapsOrgItalic
+  StrapsOrgLate             StrapsOrgLink             StrapsOrgNote
+  StrapsOrgNoteName         StrapsOrgPanel            StrapsOrgPanelDim
+  StrapsOrgPanelName        StrapsOrgSoon             StrapsOrgStatedone
+  StrapsOrgStatedropped     StrapsOrgStatefailed      StrapsOrgStateopen
+  StrapsOrgStaterunning     StrapsOrgStatewaiting     StrapsOrgStrike
+  StrapsOrgTag              StrapsOrgTitle            StrapsOrgTitle2
+  StrapsOrgTitle3           StrapsOrgTitle4           StrapsOrgTitleDone
+  StrapsOrgUnderline
+
+`StrapsOrgYou1` to `StrapsOrgYou8` color your straps, `StrapsOrgCinch1` to
+`StrapsOrgCinch8` those of agents. `StrapsOrgSystem` and `StrapsOrgNotice`
+have eight steps too.
+
+==============================================================================
+26. COMING FROM ORGMODE.NVIM                              *straps-org-orgmode*
+
+Remove orgmode.nvim, its setup call and plugins that need it, such as
+telescope-orgmode and org-bullets. Two plugins for Org files set the same
+keys, folds and options. Your files stay as they are.
+
+  orgmode.nvim                   straps-org
+  org_agenda_files               files
+  org_default_notes_file         notes
+  org_todo_keywords              todo (one text for each sequence)
+  org_todo_keyword_faces         looks, and |straps-org-highlights|
+  org_archive_location           archive
+  org_log_into_drawer            log_drawer
+  org_log_done and similar       startup
+  org_deadline_warning_days      agenda.warning_days
+  org_agenda_span                agenda.span
+  org_agenda_custom_commands     views
+  org_capture_templates          capture (about, file and heading in place
+                                 of description, target and headline)
+  org_babel_default_header_args  source.headers
+  org_custom_exports             exporters
+  notifications                  remind
+  mappings                       prefix, or your own maps with |:Org|
+
+What works in another way:
+- Keys are different. `<Leader>o` shows them, and `g?` those of the agenda.
+- `<CR>` opens a link, moves down in a table, toggles a box or folds.
+- In a table, `h`, `l`, `w`, `b` and `e` go from cell to cell, and `i` or `c`
+  edits one.
+- `t` and `T` change the state only on a heading.
+- `%(...)` in a capture template is Lua, and only your configuration can hold
+  it.
+- PDF and Word files are made with pandoc and pdflatex, and Emacs is not used.
+
+==============================================================================
+27. DATA AND PRIVACY                                         *straps-org-data*
+
+straps-org itself makes no network requests. These actions send, open or
+store something:
+
+- A heading that you give to an agent goes to the provider of its session,
+  with the text below it. The question shows this text.
+- Straps keeps a transcript of each session on this computer. It holds the
+  text of the heading and what the tools read.
+- What the tools for agents read goes to that provider too. That can be any
+  file in `files` and `notebooks`, for every Straps session.
+- A source block that you run can do everything that you can do, and use the
+  network (|straps-org-run|).
+- A link to the web opens in your browser, and a `mailto:` link in your mail
+  program. A `doi:` link opens https://doi.org.
+- An HTML export with `export.math` or `export.style` loads these addresses
+  when a browser opens it.
+
+Assignments, limits and answers to questions are kept in memory. The paths of
+the files that you trust for a PDF (|straps-org-pdf|) are kept in
+`stdpath("state") .. "/straps-org/trusted.json"`. straps-org keeps everything
+else in your Org files.
+
+==============================================================================
+28. HEALTH CHECK                                           *straps-org-health*
+
+`:checkhealth straps-org` checks the version of Neovim, whether setup() ran,
+orgmode.nvim, three tree-sitter parsers, the paths in your options, pandoc and
+pdflatex, programs for reminders, and the setup and functions of Straps. It
+changes nothing and makes no files.
+
+==============================================================================
+29. KNOWN LIMITS                                           *straps-org-limits*
+
+Agents~
+- With `TOOLS` or `BUDGET`, two ways to change session files are not checked:
+  the edits of a language server in other files, and tools that name their
+  path in an unusual field. A child session that you open again by itself has
+  no limits.
+- If the clock of the computer is set forward by hand during a run, the clock
+  line is too long. Your own time on a heading of an agent is shown as time
+  of the agent, and it is missing in today's total.
+- The tokens of a context summary are not counted.
+- The question does not notice colors and windows of other plugins that
+  cover its text. If an autocommand moves its view more often than every 0.2
+  seconds, `y` never counts. `n` always works.
+- An agent whose heading you cut, and whose file you save before you paste it
+  elsewhere, loses its assignment if it does not run.
+- After `:saveas` to a place outside the notebooks, sessions keep following
+  the old file.
+
+Drawing~
+- A request that comes or goes above the cursor moves the text by its rows.
+- With 'nowrap' or 'showbreak', old rows can stay on the screen after a
+  scroll, and a row can be missing when a request comes. `<C-l>` draws the
+  screen again.
+- A window with less than 40 columns of text shows plain colors.
+- A table over 500 rows shows its source, and you cannot type a formula in
+  its cells (|straps-org-formula-messages|). A source block over 5,000 lines
+  has no colors.
+
+Editing~
+- `.` does not repeat the change of a date or number on a closed heading.
+- A done state that you type by hand writes no `CLOSED` and does not repeat
+  the task.
+- A new title breaks links that use the old one, unless you use rename.
+- A raw edit of a `CLOCK:` line sends no event.
+- A pasted heading keeps its `ID` if the original is in a file that straps-org
+  has not read yet. After a paste in several buffers with `:bufdo`, a copy can
+  keep the `ID` until the next change in its buffer.
+- A copy keeps the `ID` if a mapping in Lua pastes it with `feedkeys()` and
+  the flag `x`, or with `execute()`. `vim.cmd` works.
+- A copy keeps the `ID` if you paste it and give exactly its lines to a shell
+  command in the same command line.
+- If another program inserts a copy while you type, or in place of the line
+  that you changed last, the copy gets a new `ID`.
+- Emacs Lisp in links, formulas and `#+BIND` does not run.
+- `:only` with 'nohidden' closes the Org file while you edit its block.
+- If a `BufWritePre` hook replaces all lines of the Org file, the second `:w`
+  of a block is refused. The text stays in its window.
+- A clock that would end before its start, because daylight saving time ended,
+  cannot be stopped. Correct or drop it.
+
+Agenda, links and reminders~
+- Headings with the same title in one file cannot be told apart after the
+  file changed, so their marks are dropped.
+- Moving and renaming a heading at once is reported as removed and added.
+- An hourly repeat without a time gives no reminder.
+
+Exports~
+- In a PDF, Cyrillic, Chinese and emoji become `?`, and SVG, GIF and WebP
+  images are left out. A message names each.
+- `#+cite_export` has no effect. Packages in `TEXINPUTS` are not found.
+- The text of a footnote can stand on the page after its mark.
+- Settings for captions, such as `\captionsetup`, have no effect on
+  `#+caption`. A message says so.
+- `#+toc: headlines` in PDF and LaTeX files leaves out headings below the
+  level `H`.
+- A slide keeps `allowframebreaks` only if it holds text, lists, tables,
+  formulas and code. A message names a slide that loses it.
+- Known words such as "Listing" exist in 11 languages. Others get English.
+- Macros in titles of calendar files are not filled in.
+
+Large files~
+- Typing past the width in one section of 20,000 lines without headings takes
+  about 17 ms for a key.
+- With 50 agents and all headings of 8,000 lines folded, a change takes 26 to
+  42 ms.
+- With several thousand files, |CTRL-]| on a link to another file can end with
+  a tag error while the files are read, because Neovim waits only 1 second
+  for an answer. Press it again when they are read.
+
+vim:tw=78:ts=8:ft=help:norl:

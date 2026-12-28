@@ -1,0 +1,96 @@
+local T = ...
+local records
+
+local function test(name, body)
+  T.test(name, function()
+    local usual, sent = package.loaded["straps-org.records"], {}
+    package.loaded["straps-org.records"] = nil
+    records = require("straps-org.records")
+    local id = vim.api.nvim_create_autocmd("User", { pattern = "StrapsOrgAgent", callback = function(event) sent[#sent + 1] = event.data end })
+    local ok, err = xpcall(body, debug.traceback, sent)
+    vim.api.nvim_del_autocmd(id)
+    package.loaded["straps-org.records"] = usual
+    if not ok then error(err, 0) end
+  end)
+end
+local function of(session, id, more) return vim.tbl_extend("force", { session = session, id = id, name = "N" .. session }, more or {}) end
+local function sessions() return vim.tbl_map(function(each) return each.session end, records.all()) end
+
+test("a record is found by session and by ID until it is closed", function(sent)
+  local one = of(5, "a")
+  T.eq(true, records.open(one))
+  T.eq(true, records.open(of(3, "b")))
+  T.eq({ true, true, 3, nil }, { records.of_session(5) == one, records.of_id("a") == one, records.of_id("b").session, records.of_id("c") })
+  T.eq({ { 3, 5 }, false }, { sessions(), records.is_closed(5) })
+  records.close(5)
+  T.eq({ nil, nil, true, { 3 } }, { records.of_session(5), records.of_id("a"), records.is_closed(5), sessions() })
+  T.eq({ { id = "a", session = 5 }, { id = "b", session = 3 }, { id = "a", session = 5 } }, sent)
+  records.close(9)
+  T.eq({ 3, false }, { #sent, records.is_closed(9) })
+end)
+
+test("change sets and removes fields and sends an event", function(sent)
+  records.open(of(5, "a", { reason = "x" }))
+  records.change(5, { is_busy = true, reason = vim.NIL, phase = "running" })
+  T.eq(of(5, "a", { is_busy = true, phase = "running" }), records.of_session(5))
+  T.eq({ id = "a", session = 5 }, sent[2])
+  for _, fields in ipairs({ { colour = 1 }, { session = 6 }, { id = "b" } }) do T.eq(false, (pcall(records.change, 5, fields))) end
+  T.eq({ false, false, false }, { (pcall(records.change, 6, {})), (pcall(records.open, { session = 1 })), (pcall(records.open, of(1, "b", { colour = 1 }))) })
+end)
+
+test("a busy heading or session is refused and an idle one is replaced", function()
+  records.open(of(5, "a", { is_busy = true }))
+  T.eq({ nil, "an agent works on this heading already" }, { records.open(of(6, "a")) })
+  T.eq({ nil, "this session works on another heading" }, { records.open(of(5, "b")) })
+  T.eq({ { 5 }, false }, { sessions(), records.is_closed(6) })
+  records.change(5, { is_busy = false })
+  T.eq(true, records.open(of(6, "a")))
+  T.eq({ { 6 }, true, false }, { sessions(), records.is_closed(5), records.is_closed(6) })
+end)
+
+test("undo puts back the records and marks from before", function()
+  local one, two = of(5, "a"), of(6, "b")
+  records.open(one)
+  records.open(two)
+  records.open(of(6, "a"))
+  T.eq({ { 6 }, true }, { sessions(), records.is_closed(5) })
+  records.undo(6)
+  T.eq({ true, true, false, false }, { records.of_session(5) == one, records.of_session(6) == two, records.is_closed(5), records.is_closed(6) })
+  records.allow_without(8)
+  records.open(of(8, "c"))
+  T.eq(false, records.is_closed(8))
+  records.undo(8)
+  T.eq({ nil, true }, { records.of_session(8), records.is_closed(8) })
+  records.open(of(9, "d"))
+  records.undo(9)
+  T.eq({ nil, false }, { records.of_id("d"), records.is_closed(9) })
+  records.undo(9)
+end)
+
+test("undo leaves the records of later assignments alone", function(sent)
+  records.open(of(1, "x"))
+  records.open(of(2, "x"))
+  local later = of(1, "y", { is_busy = true })
+  records.open(later)
+  records.undo(2)
+  T.eq({ { 1 }, true, true, false }, { sessions(), records.of_session(1) == later, records.of_id("x") == nil, records.is_closed(2) })
+  records.close(1)
+  records.open(of(1, "a"))
+  records.open(of(1, "b"))
+  local busy = of(2, "a", { is_busy = true })
+  records.open(busy)
+  records.undo(1)
+  T.eq({ { 2 }, true, true, true }, { sessions(), records.of_id("a") == busy, records.of_id("b") == nil, records.is_closed(1) })
+  T.eq({ id = "b", session = 1 }, sent[#sent])
+end)
+
+test("a second undo of a session does nothing", function(sent)
+  local one = of(3, "p")
+  records.open(one)
+  records.open(of(3, "q"))
+  records.undo(3)
+  T.eq({ { id = "q", session = 3 }, { id = "p", session = 3 } }, vim.list_slice(sent, #sent - 1))
+  local count = #sent
+  records.undo(3)
+  T.eq({ true, count, false }, { records.of_id("p") == one, #sent, records.is_closed(3) })
+end)

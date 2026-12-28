@@ -1,0 +1,536 @@
+local address = require("straps-org.address")
+local agents = require("straps-org.agents")
+local batch = require("straps-org.batch")
+local cinch = require("straps-org.cinch")
+local config = require("straps-org.config")
+local counters = require("straps-org.counters")
+local depends = require("straps-org.depends")
+local edit = require("straps-org.edit")
+local index = require("straps-org.index")
+local links = require("straps-org.links")
+local limits = require("straps-org.limits")
+local look = require("straps-org.look")
+local parse = require("straps-org.parse")
+local query = require("straps-org.query")
+
+local M = {}
+local fn = vim.fn
+local steps = agents.steps
+
+local PLAN_SENTENCE = "This heading is part of a plan. When the work is complete, write the result below this heading and set it to %s "
+  .. "with org_update. If you cannot complete it, leave the state as it is and say why."
+local READ_SENTENCE = "Before you begin, read these earlier headings with org_read. Their states say what was finished:"
+
+local NETWORK = "A step before this one can use the network, and this step can run commands. Harmful text from the network could make it "
+  .. "run a harmful command"
+
+local Refused = {}
+
+local function refuse(message, more)
+  error(setmetatable(vim.tbl_extend("force", { message = message }, more or {}), Refused), 0)
+end
+
+function M.refusal_in(err) return getmetatable(err) == Refused and err or nil end
+
+function M.key(name) return config.options().prefix .. require("straps-org.actions").by_name[name].keys[1] end
+
+function M.title(heading) return steps.one_line(address.title(heading)) end
+
+local function shown(title) return (cinch.written(links.plain(title))) end
+M.shown = shown
+local function quoted(title) return ('"%s"'):format(shown(title)) end
+M.quoted = quoted
+
+local function property(outline, heading, name) return (parse.property(parse.properties(outline, heading), name)) end
+
+function M.id_of(outline, heading)
+  local id = property(outline, heading, "ID")
+  return id and id:find("%S") and id or nil
+end
+
+function M.heading(outline, id)
+  local found = address.ids(outline)[id] or {}
+  return #found == 1 and found[1] or nil, #found
+end
+
+function M.reads(heading)
+  if not heading.done then return "open" end
+  local state_look = look.of(heading)
+  return (state_look == "done" or state_look == "dropped") and state_look or "other"
+end
+
+function M.done_word(outline, heading)
+  local own = heading.state and outline.settings.states[heading.state]
+  for _, sequence in ipairs(vim.list_extend({ own and own.sequence or nil }, outline.settings.sequences)) do
+    for _, state in ipairs(sequence) do
+      if state.done and look.of({ state = state.name, done = true }) == "done" then return state.name end
+    end
+  end
+end
+
+function M.names(outline, heading)
+  local link, out = depends.link(outline, heading), {}
+  for _, other in ipairs(link and link.names or {}) do
+    out[#out + 1] = { id = M.id_of(outline, other) or "title " .. M.title(other), title = M.title(other), heading = other }
+  end
+  return out, link ~= nil and link.user
+end
+
+function M.around(path, directory) return { place = steps.place(path, directory), uses = { steps.model() }, facts = {} } end
+
+local function has_lines(was, outline, heading)
+  if not was or #was.lines ~= heading.subtree_end - heading.row then return false end
+  for position, line in ipairs(was.lines) do if outline.lines[heading.row + position] ~= line then return false end end
+  return true
+end
+
+local function counted_lines(outline, heading)
+  local by_row, out = {}, {}
+  for position = heading.index, #outline.headings do
+    local each = outline.headings[position]
+    if each.row >= heading.subtree_end then break end
+    for _, change in ipairs(counters.of_section(outline, each)) do
+      by_row[change.row] = by_row[change.row] or {}
+      table.insert(by_row[change.row], change)
+    end
+  end
+  for row, changes in pairs(by_row) do
+    local line, is_right = outline.lines[row + 1], true
+    for _, change in ipairs(changes) do
+      is_right = is_right and line:sub(change.first + 1, change.last) == change.text
+      change.row, change.text = 0, change.is_percent and "[%]" or "[/]"
+    end
+    out[row + 1] = { without = counters.apply({ line }, changes)[1], is_right = is_right }
+  end
+  return out
+end
+
+local function lines_of(outline, heading)
+  local text, rows = steps.text(outline, heading)
+  local counted, by_position = counted_lines(outline, heading), {}
+  for position, row in ipairs(rows) do by_position[position] = counted[row] or false end
+  local lines = vim.list_slice(outline.lines, heading.row + 1, heading.subtree_end)
+  return { lines = lines, text = text, rows = rows, counted = by_position }
+end
+
+function M.copy(around, entry, heading, was)
+  local outline = entry.outline
+  local held = limits.read(outline, heading)
+  local names, record = M.names(outline, heading), query.of_entry(entry)[heading.index]
+  local own = has_lines(was, outline, heading) and was or lines_of(outline, heading)
+  return { lines = own.lines, text = own.text, rows = own.rows, counted = own.counted,
+    commented = record.commented, archived = record.archived,
+    limits = { tools = held.tools, budget = held.budget, model = held.model, problems = held.problems },
+    place = around.place, uses = around.uses, names = vim.tbl_map(function(each) return each.id end, names) }
+end
+
+local function has_only_new_counters(was, copy, position)
+  local before, now = was.counted[position], copy.counted[position]
+  return before and now and now.is_right and before.without == now.without
+end
+
+local function changed_line(was, copy)
+  for position, line in ipairs(copy.text) do
+    if line ~= was.text[position] and not has_only_new_counters(was, copy, position) then return ("line %d"):format(copy.rows[position]) end
+  end
+  return #copy.text < #was.text and ("the text after line %d"):format(copy.rows[#copy.rows]) or nil
+end
+
+function M.what_changed(was, copy)
+  local line = changed_line(was, copy)
+  if line then return line end
+  for _, each in ipairs({ { "tools", "TOOLS" }, { "budget", "BUDGET" }, { "model", "MODEL" }, { "problems", "a limit" } }) do
+    if not vim.deep_equal(was.limits[each[1]], copy.limits[each[1]]) then return each[2] end
+  end
+  if was.commented ~= copy.commented then return "COMMENT" end
+  if was.archived ~= copy.archived then return "the archive tag" end
+  if not vim.deep_equal(was.uses, copy.uses) then return "the model of Straps" end
+  if not vim.deep_equal(was.place, copy.place) then return "a warning about the file" end
+end
+
+local function with_ids(entry, headings, ids)
+  local operations, titles = {}, {}
+  for _, heading in ipairs(headings) do
+    if not M.id_of(entry.outline, heading) then
+      local place = vim.inspect({ address.path(heading), address.position(entry.outline, heading) })
+      ids[place] = ids[place] or address.new_id()
+      operations[#operations + 1] = { op = "set", at = address.of(entry.outline, heading),
+        revisions = address.revisions(entry.outline, heading),
+        properties = { { name = "ID", value = ids[place] } } }
+      titles[#titles + 1] = M.title(heading)
+    end
+  end
+  if #operations == 0 then return entry, operations, titles end
+  local _, lines = edit.preview({ actor = { kind = "user" }, origin = "agenda", file = entry.path, operations = operations })
+  if not lines then refuse("the missing IDs cannot be written in " .. entry.path) end
+  local outline = parse.outline(lines, config.for_lines(lines, entry.path))
+  return { path = entry.path, outline = outline, settings = outline.settings }, operations, titles
+end
+
+function M.reads_as(outline, word)
+  local rule = word and outline.settings.states[word]
+  return M.reads({ state = word or nil, done = rule and rule.done or false })
+end
+
+local function done_elsewhere(armed)
+  local places = vim.tbl_filter(function(place)
+    return place.heading and place.path ~= armed.path
+  end, index.find_id(armed.current.id))
+  return #places == 1 and M.reads(places[1].heading) == "done" and places[1].path or nil
+end
+
+local function state_of_current(armed, outline, heading)
+  local now = steps.condition(armed.current.work)
+  if now.is_active then return "keeps", "at work, goes on" end
+  local is_good = armed.current.freed or now.outcome == "finished" and not now.stopped
+  local word = now.stopped == "budget" and "budget used up" or now.stopped and "stopped" or now.outcome == "failed" and "failed"
+  if not heading then
+    local other = done_elsewhere(armed)
+    if other then return "ends", ("moved to %s and done there"):format(fn.fnamemodify(other, ":~")) end
+    local reads = M.reads_as(outline, armed.states[armed.current.id].state)
+    local how = reads == "open" and (word or "ended without DONE") or reads ~= "done" and "dropped"
+    return "ends", (how or is_good and "finished" or "done, but its run failed") .. ", its ID is not in this file any more"
+  end
+  local reads = M.reads(heading)
+  if reads == "done" then return "ends", is_good and "done" or "done, but its run failed" end
+  if reads ~= "open" then return "ends", nil end
+  if not now.is_open or now.is_leaving then return nil end
+  return "stays", (word or "ended without DONE") .. ", yes does not start it again"
+end
+
+local function words_of_finished(heading)
+  local reads = M.reads(heading)
+  if reads == "done" then return "done" end
+  return (reads == "dropped" and "dropped" or "set to " .. heading.state) .. ", the plan goes on without it"
+end
+
+local function may_repeat(outline, heading)
+  for row = heading.row + 1, heading.section_end do if outline.lines[row]:find("<%d.*%+%d+%a") then return true end end
+  return false
+end
+
+local function repeats(entry, heading, id, word)
+  if not may_repeat(entry.outline, heading) then return nil end
+  local operations = { { op = "set", at = { id = id }, state = word } }
+  local after, problem = batch.apply(entry.outline, entry.outline.settings, { operations = operations })
+  if not after then return ("it cannot be set to %s: %s"):format(word, problem.message or problem.reason) end
+  local now = M.heading(after, id)
+  return not (now and now.done) and "it has a repeating date, so it cannot stay done" or nil
+end
+
+local function added_text(names, word)
+  local out = {}
+  if #names > 0 then
+    out[1] = READ_SENTENCE
+    for _, each in ipairs(names) do out[#out + 1] = ("- id:%s  %s"):format(each.id, each.title) end
+  end
+  out[#out + 1] = PLAN_SENTENCE:format(word)
+  return out
+end
+
+local function make_step(entry, heading, given, around)
+  local id = M.id_of(entry.outline, heading)
+  local names, has_user = M.names(entry.outline, heading)
+  local step = { id = id, title = M.title(heading), heading = heading, names = names, has_user = has_user }
+  if not heading.state then return step, "it has no state" end
+  local record = query.of_entry(entry)[heading.index]
+  if record.commented then return step, "it is commented" end
+  if record.archived then return step, "it is archived" end
+  local word = M.done_word(entry.outline, heading)
+  if not word then return step, "this file has no state that reads as done" end
+  step.added = added_text(names, word)
+  local target = { path = entry.path, address = { id = id }, way = "assign", entry = entry, is_step = true,
+    added = step.added, facts = around.facts }
+  local ran, view = pcall(steps.inspect, target)
+  if given == entry then target.entry = nil end
+  if not ran and type(view) == "table" and view.message then return step, view.message end
+  if not ran then error(view, 0) end
+  step.view = view
+  step.budget = step.view.limits.budget
+  step.copy = M.copy(around, entry, heading)
+  if step.view.refused then return step, step.view.refused end
+  if not step.budget then return step, "it has no BUDGET" end
+  return step, repeats(entry, heading, id, word)
+end
+
+local NAMED = 4
+
+local function related(list, step)
+  for _, other in ipairs(list) do
+    local a, b = other.heading, step.heading
+    if a ~= b and (a.row < b.row and b.row < a.subtree_end or b.row < a.row and a.row < b.subtree_end) then return other end
+  end
+end
+
+local function tell_problems(problems)
+  if #problems == 0 then return end
+  table.sort(problems, function(a, b) return a.line < b.line end)
+  local out = {}
+  for _, each in ipairs(vim.list_slice(problems, 1, NAMED)) do
+    out[#out + 1] = each.title and ("line %d, %s: %s"):format(each.line, quoted(each.title), each.text) or each.text
+  end
+  refuse("nothing was started. In " .. fn.fnamemodify(problems.path, ":t") .. ": " .. table.concat(out, ". ")
+    .. (#problems > NAMED and (". And %d more"):format(#problems - NAMED) or ""),
+    { line = problems[1].line, text = problems[1].text, code = problems[1].code })
+end
+
+local function is_known_to(armed, path, outline)
+  return function(heading, word)
+    if not armed or armed.path ~= path then return false end
+    local function is_gone(id) return (armed.finished[id] or armed.current and armed.current.id == id) and M.heading(outline, id) == nil end
+    if word ~= "previous" then return is_gone(word) end
+    local step = armed.copies[M.id_of(outline, heading) or ""]
+    return step ~= nil and vim.iter(step.names):any(is_gone)
+  end
+end
+
+local function find_headings(request, armed, entry)
+  local heading
+  if request.address then
+    local ok, found = address.find(entry.outline, request.address)
+    if not ok then refuse(found.message) end
+    heading = found
+  end
+  return depends.set(entry.outline, heading)
+end
+
+local function twice(outline, id)
+  local found = depends.twice(outline, id)
+  return found and { line = found.line, title = M.title(found.heading), text = found.text } or nil
+end
+
+local function tell_wrong_depends(entry, armed)
+  local problems = vim.tbl_map(function(each)
+    return { line = each.line, title = each.heading and M.title(each.heading), text = each.text }
+  end, depends.problems(entry.outline, is_known_to(armed, entry.path, entry.outline)))
+  problems.path = entry.path
+  tell_problems(problems)
+end
+
+local function headings_of_plan(armed, entry)
+  local known = {}
+  for id in pairs(armed.copies) do vim.list_extend(known, address.ids(entry.outline)[id] or {}) end
+  local taken = depends.connected(entry.outline, known)
+  for _, heading in ipairs(known) do taken[heading] = true end
+  local current = armed.current and M.heading(entry.outline, armed.current.id)
+  if current then taken[current] = true end
+  return vim.tbl_filter(function(each) return taken[each] == true end, entry.outline.headings)
+end
+
+local function missing_words(path)
+  local _, _, code = vim.uv.fs_stat(path)
+  local is_gone = code == "ENOENT" or code == "ENOTDIR"
+  return ("the file of the plan %s, or end the plan with %s"):format(is_gone and "is gone. Restore it" or "cannot be read. Repair it",
+    M.key("agent_plan_end"))
+end
+
+local function headings_of(request, armed)
+  local entry = index.read(request.path)
+  if not entry then refuse(armed and armed.path == request.path and missing_words(armed.path) or "the file is gone") end
+  tell_wrong_depends(entry, armed)
+  local list = request.of_armed and {} or find_headings(request, armed, entry)
+  if #list > 0 then return entry, list end
+  if not armed then refuse("no heading here has DEPENDS") end
+  entry = index.read(armed.path)
+  if not entry then refuse(missing_words(armed.path)) end
+  request.of_armed = true
+  tell_wrong_depends(entry, armed)
+  return entry, headings_of_plan(armed, entry)
+end
+
+local function in_plan(armed, entry, list)
+  if not armed or armed.path ~= entry.path then return false end
+  local ids = {}
+  for _, heading in ipairs(list) do ids[M.id_of(entry.outline, heading) or ""] = true end
+  local current = armed.current
+  if current and (ids[current.id] or not M.heading(entry.outline, current.id)) then return true end
+  return vim.iter(pairs(armed.copies)):any(function(id) return ids[id] == true end)
+end
+
+local function with_both(outline, a, b)
+  local is_in = {}
+  for _, list in ipairs({ a, b }) do for _, heading in ipairs(list) do is_in[heading] = true end end
+  return vim.tbl_filter(function(each) return is_in[each] == true end, outline.headings)
+end
+
+local function with_finished(armed, entry, list)
+  local is_in, out = {}, vim.list_slice(list)
+  for _, heading in ipairs(list) do is_in[heading] = true end
+  for id in pairs(armed and armed.finished or {}) do
+    local heading = M.heading(entry.outline, id)
+    if heading and heading.done and not is_in[heading] then out[#out + 1] = heading end
+  end
+  return out
+end
+
+local function number(value)
+  local text = tostring(value):reverse():gsub("(%d%d%d)", "%1,"):reverse()
+  return (text:gsub("^,", ""))
+end
+M.number = number
+
+local function first_line(plan)
+  local first, kept = plan.steps[1], plan.kept
+  if kept and kept.how == "stays" then
+    return ("Yes accepts this list and starts nothing now. The plan goes on after you press %s at %s, or set it to DONE"):format(
+      M.key("agent_continue"), quoted(kept.title))
+  end
+  if kept and kept.how == "keeps" then return ("Yes goes on after %s, which is at work"):format(quoted(kept.title)) end
+  if not first then return "Yes finishes the plan. No step is left to start" end
+  if first.is_allowed and #plan.lines > #plan.steps then
+    return ("Everything before %s is done. Yes starts it now"):format(quoted(first.title))
+  end
+  local rest = #plan.steps > 1 and ". The others follow by themselves, one after the other" or ""
+  for position = 2, #plan.steps do
+    if plan.steps[position].has_user then
+      rest = (position == 2 and ". The plan pauses before %s for another yes"
+        or ". The others follow by themselves, and the plan pauses before %s for another yes"):format(quoted(plan.steps[position].title))
+      break
+    end
+  end
+  return ("Yes starts %s now%s"):format(quoted(first.title), rest)
+end
+
+local function warnings_of(plan, step)
+  local out, held = {}, step.view.limits
+  if not limits.permits(held, "org_update") then
+    out[#out + 1] = steps.warning("TOOLS do not allow org_update, so the plan pauses after this step until you set it to DONE")
+  end
+  if #step.names > 0 and not limits.permits(held, "org_read") then
+    out[#out + 1] = steps.warning("TOOLS do not allow org_read, so it cannot read earlier results")
+  end
+  local function reaches_network(each)
+    local before = limits.read(plan.outline, each.heading)
+    return limits.includes(before, "net") or limits.includes(before, "exec")
+  end
+  if limits.includes(held, "exec") and vim.iter(step.names):any(reaches_network) then
+    out[#out + 1] = steps.warning(NETWORK)
+  end
+  return out
+end
+
+local function rows_of(plan)
+  local total = 0
+  for _, step in ipairs(plan.steps) do total = total + step.budget end
+  local count = #plan.steps
+  local rows = {}
+  if count > 0 then
+    rows[1] = { { (" %d %s, at most %s tokens together"):format(count, count == 1 and "step" or "steps", number(total)), "StrapsOrgSoon" } }
+  end
+  local widest = 0
+  for _, line in ipairs(plan.lines) do widest = math.max(widest, math.min(40, vim.api.nvim_strwidth(shown(line.title)))) end
+  for _, line in ipairs(plan.lines) do
+    local place, title = line.number and ("%3d "):format(line.number) or "  · ", shown(line.title)
+    rows[#rows + 1] = { { place, "StrapsOrgDim" }, { title .. (" "):rep(math.max(2, widest + 2 - vim.api.nvim_strwidth(title))) },
+      { line.text or "", "StrapsOrgDim" } }
+  end
+  rows[#rows + 1] = { { "" } }
+  rows[#rows + 1] = steps.fact("File", plan.path)
+  rows[#rows + 1] = steps.fact("Directory", plan.directory)
+  if plan.window_directory ~= plan.directory then rows[#rows + 1] = steps.fact("Window", plan.window_directory) end
+  vim.list_extend(rows, steps.place_warnings(plan.place))
+  if plan.ends then
+    rows[#rows + 1] = steps.warning(("This ends the plan in %s%s"):format(fn.fnamemodify(plan.ends.path, ":t"),
+      plan.ends.title and (". Its agent goes on at %s, beside the new plan"):format(quoted(plan.ends.title)) or ""))
+  end
+  if #plan.new_ids > 0 then
+    rows[#rows + 1] = steps.fact("New IDs", ("Yes writes an ID at %s"):format(table.concat(vim.tbl_map(quoted, plan.new_ids), ", ")))
+  end
+  if #plan.others > 0 then
+    local titles = table.concat(vim.tbl_map(quoted, plan.others), ", ")
+    rows[#rows + 1] = steps.fact("Not here", ("%s %s DEPENDS and %s not in this plan"):format(titles,
+      #plan.others == 1 and "has" or "have", #plan.others == 1 and "is" or "are"))
+  end
+  for _, step in ipairs(plan.steps) do
+    rows[#rows + 1] = { { "" } }
+    rows[#rows + 1] = { { ("%3d "):format(step.number), "StrapsOrgDim" }, { shown(step.title), "StrapsOrgTitle" } }
+    vim.list_extend(rows, warnings_of(plan, step))
+    vim.list_extend(rows, step.view.rows)
+  end
+  return rows
+end
+
+local function not_in(outline, is_in)
+  local out = {}
+  for _, link in ipairs(depends.read(outline).list) do
+    if not is_in[link.heading] and not link.heading.done then out[#out + 1] = M.title(link.heading) end
+  end
+  return out
+end
+
+local RELATED = "it is above or below %s, which is a step too. Change DEPENDS so that only one of the two is in the plan"
+
+local function compose(request, armed)
+  local given, list = headings_of(request, armed)
+  local problems = { path = given.path }
+  local goes_on = in_plan(armed, given, list)
+  local held = goes_on and armed or nil
+  if held then list = with_both(given.outline, list, headings_of_plan(held, given)) end
+  list = with_finished(held, given, list)
+  local entry, operations, new_ids = with_ids(given, list, request.ids)
+  local headings = vim.tbl_map(function(each) return entry.outline.headings[each.index] end, list)
+  local current = held and held.current
+  local current_heading = current and M.heading(entry.outline, current.id)
+  local how, words = nil, nil
+  if current then how, words = state_of_current(held, entry.outline, current_heading) end
+  local around = M.around(entry.path, fn.getcwd(-1, -1))
+  local plan = { path = entry.path, outline = entry.outline, goes_on = goes_on, steps = {}, lines = {}, finished = {},
+    operations = operations, new_ids = new_ids, directory = fn.getcwd(-1, -1), window_directory = fn.getcwd(), place = around.place }
+  if armed and not goes_on then plan.ends = { path = armed.path, title = armed.current and armed.current.title } end
+  if how then plan.kept = { how = how, id = current.id, title = current.title } end
+  for _, each in ipairs(held and held.finished_order or {}) do
+    if not M.heading(entry.outline, each.id) then
+      plan.finished[#plan.finished + 1] = each
+      plan.lines[#plan.lines + 1] = { title = each.title, text = "finished, its ID is not in this file any more" }
+    end
+  end
+  if how and not current_heading then plan.lines[#plan.lines + 1] = { title = current.title, text = words } end
+  local seen = {}
+  for _, heading in ipairs(headings) do
+    local id = M.id_of(entry.outline, heading)
+    problems[#problems + 1] = not seen[id] and twice(entry.outline, id) or nil
+    seen[id] = true
+  end
+  tell_problems(problems)
+  local is_in, is_told = {}, false
+  for _, heading in ipairs(depends.order(entry.outline, headings, how and current_heading or nil)) do
+    is_in[heading] = true
+    local id, line = M.id_of(entry.outline, heading), { title = M.title(heading) }
+    plan.lines[#plan.lines + 1] = line
+    if how and heading == current_heading then
+      line.text = words or words_of_finished(heading)
+    elseif heading.done then
+      line.text = words_of_finished(heading)
+      plan.finished[#plan.finished + 1] = { id = id, title = line.title }
+      if property(entry.outline, heading, "AGENT") and not (held and held.leaving and held.leaving.id == id) then
+        problems[#problems + 1] = { line = heading.row + 1, title = line.title,
+          text = ("it is done and still has an agent. %s takes it back"):format(M.key("agent_release")) }
+      end
+    else
+      local step, problem = make_step(entry, heading, given, around)
+      local other = related(plan.steps, step)
+      problem = problem or other and RELATED:format(quoted(other.title)) or nil
+      local code = step.view and step.view.refusal_code
+      if code and not is_told then
+        is_told, problems[#problems + 1] = true, { line = 0, text = problem, code = code }
+      end
+      if problem and not code then problems[#problems + 1] = { line = heading.row + 1, title = line.title, text = problem } end
+      plan.steps[#plan.steps + 1] = step
+      step.number, step.is_allowed = #plan.steps, step.has_user and #plan.steps == 1 and (not how or how == "ends")
+      line.number = step.number
+      local is_now = step.number == 1 and (not how or how == "ends")
+      line.text = is_now and "starts now" or step.has_user and "the plan pauses before it for another yes" or nil
+    end
+  end
+  tell_problems(problems)
+  if #plan.steps == 0 and not goes_on then refuse("every heading of this plan is finished") end
+  plan.others = not_in(entry.outline, is_in)
+  plan.rows = rows_of(plan)
+  plan.does = first_line(plan)
+  plan.print = { plan.does, plan.rows, vim.tbl_map(function(step) return { step.id, step.view.message, step.copy } end, plan.steps) }
+  return plan
+end
+
+function M.compose(request, armed) return compose(request, armed) end
+
+return M
