@@ -7,6 +7,12 @@
 (setq coding-system-for-read 'utf-8-unix coding-system-for-write 'utf-8-unix
       org-id-track-globally nil make-backup-files nil auto-save-default nil)
 
+(defconst straps-org-day-of-the-data (encode-time '(0 0 12 27 12 2026 nil -1 nil)))
+
+(advice-add 'org-clock-special-range :filter-args
+            (lambda (arguments)
+              (if (cadr arguments) arguments (cons (car arguments) (cons straps-org-day-of-the-data (cddr arguments))))))
+
 (defun straps-org-table ()
   (let (rows)
     (while (not (looking-at "#\\+END"))

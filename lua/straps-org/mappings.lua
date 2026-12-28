@@ -25,6 +25,8 @@ local function set(mode, lhs, run, options)
   vim.keymap.set(mode, lhs, run, options)
 end
 
+function M.has_global(mode, lhs) return found_in(api.nvim_get_keymap(mode), raw(lhs)) ~= nil end
+
 function M.start_global()
   for _, each in ipairs(global) do
     local found = found_in(api.nvim_get_keymap(each.mode), raw(each.lhs))

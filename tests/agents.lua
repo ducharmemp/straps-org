@@ -279,6 +279,28 @@ test("the name of a tool in TOOLS is shown as written, and the warning goes by i
   N.key("n")
 end)
 
+test("with a classifier in auto mode TOOLS can allow lua, and the question warns about it", function(file)
+  N.lua("package.loaded['straps_classifier'] = { installed = true, effective = function() return { best_effort = { auto = true } } end }")
+  local rest = " can read and change files, use the network and start other programs, and these limits do not hold for them"
+  for _, case in ipairs({
+    { ":TOOLS: look lua", "Tools     look, lua\n", "lua is allowed. Lua code" .. rest },
+    { ":TOOLS: exec lua", "Tools     exec, lua\n", "exec and lua are allowed. Shell commands and Lua code" .. rest },
+    { ":TOOLS: exec", "Tools     exec\n", "exec is allowed. A shell command" .. rest },
+    { ":BUDGET: 500", "Tools     all except define\n", "exec and lua are allowed. Shell commands and Lua code" .. rest },
+  }) do
+    N.open(file, "* TODO Fix login\n:PROPERTIES:\n" .. case[1] .. "\n:END:")
+    N.act("assign")
+    local shown = N.question()
+    T.eq({ case[1], true, true }, { case[1], shown:find(case[2], 1, true) ~= nil, shown:find(case[3], 1, true) ~= nil })
+    N.key("n")
+  end
+  N.lua("package.loaded['straps_classifier'] = nil")
+  N.open(file, "* TODO Fix login\n:PROPERTIES:\n:BUDGET: 500\n:END:")
+  N.act("assign")
+  T.eq(true, N.question():find("Tools     all except lua and define\n", 1, true) ~= nil)
+  N.key("n")
+end)
+
 test("a refused, failed or stopped run is written with a note, and the clock closes", function(file)
   N.open(file, ONE:format("e1"))
   queue({ { fail = true } })
@@ -871,7 +893,9 @@ test("a heading with an agent, a clock or bad limits is refused, and a file that
   for _, each in ipairs({
     { "* A\n:PROPERTIES:\n:AGENT: x\n:END:", "this heading has an agent already" },
     { "* A\nCLOCK: [2026-12-26 Sat 09:00]", "stop the clock first" },
-    { "* A\n:PROPERTIES:\n:TOOLS: read lua\n:END:", "TOOLS cannot allow lua" },
+    { "* A\n:PROPERTIES:\n:TOOLS: read define\n:END:", "TOOLS cannot allow define" },
+    { "* A\n:PROPERTIES:\n:TOOLS: read lua\n:END:",
+      "TOOLS allows lua, which can change these limits, so each call needs a check, and straps-classifier is not installed" },
     { "* A\n:PROPERTIES:\n:MODEL: huge\n:END:", "is not in the option agents.models" },
   }) do
     N.open(file, each[1])

@@ -2,6 +2,7 @@ local actions = require("straps-org.actions")
 local address = require("straps-org.address")
 local calendar = require("straps-org.calendar")
 local chars = require("straps-org.chars")
+local chord = require("straps-org.chord")
 local cinch = require("straps-org.cinch")
 local config = require("straps-org.config")
 local date = require("straps-org.date")
@@ -10,6 +11,7 @@ local facts = require("straps-org.facts")
 local grid = require("straps-org.grid")
 local index = require("straps-org.index")
 local look = require("straps-org.look")
+local mappings = require("straps-org.mappings")
 local menu = require("straps-org.menu")
 local parse = require("straps-org.parse")
 local paths = require("straps-org.paths")
@@ -170,7 +172,7 @@ local function item_row(view, item, width, options, label, group)
   local title = title_of(record)
   if #title == 0 then title = { { "(no title)", "StrapsOrgDim" } } end
   local used, tail_width = strap.width_of(out), strap.width_of(tail)
-  if info.agent then
+  if info.agent or info.plan and info.plan.is_schedule then
     local least = math.min(strap.width_of(title), narrow and 14 or 24)
     local agent, is_told = strap.agent(info, width - used - tail_width - least - 2, item.kind == "agents")
     if used + tail_width + math.min(least, 8) + strap.width_of(agent) + 2 > width then agent, is_told = {}, false end
@@ -464,6 +466,9 @@ end
 local function body_rows(view, width)
   local body = {}
   local function add(row) body[#body + 1] = row end
+  if not view.in_tutorial and vim.iter(view.parts):any(function(part) return part.type == "agenda" or part.type == "agents" end) then
+    require("straps-org.results").part(width, add, belt)
+  end
   for position, part in ipairs(view.parts) do
     if position > 1 then add({ chunks = {} }) end
     if part.type == "agenda" then agenda_part(view, part, width, add)
@@ -829,12 +834,14 @@ local ANSWERS = { agent_allow = true, agent_deny = true }
 local function run_for(row, name) return require("straps-org.screen").reviewing(actions.run_for, row.agent, name) end
 
 local ONE = { clock_in = true, clock_out = true, clock_cancel = true, effort = true, agent_assign = true, agent_continue = true,
-  agent_stop = true, agent_release = true, agent_allow = true, agent_deny = true, agent_open = true }
+  agent_stop = true, agent_release = true, agent_allow = true, agent_deny = true, agent_open = true, scheduled_task = true }
 
 local function chosen_here()
   local row = row_here()
   return { marks = vim.tbl_values(current.marks), left = {}, row = row, place = row and row.item and mark_of(row.item) }
 end
+
+function M.place_here() return M.is_open(api.nvim_get_current_buf()) and chosen_here().place or nil end
 
 local function hold_here()
   local chosen = chosen_here()
@@ -858,6 +865,7 @@ end
 function M.act(name, chosen)
   if name == "agents" then return M.commands.agents() end
   chosen = chosen or chosen_here()
+  if name == "scheduled_task" then return actions.guard(actions.by_name[name].run, { outside = true }) end
   local items, count, left = ONE[name] and {} or chosen.marks, vim.v.count1, chosen.left
   if #items > 0 then
     if name == "refile" then return refile_all(items) end
@@ -927,7 +935,10 @@ function M.open_item(elsewhere)
   local item = item_here()
   if not item then
     local row = row_here()
-    if row and row.agent then run_for(row, "agent_open") elseif is_on_title() then say("there is no heading on this line") end
+    if row and row.result then
+      local before = elsewhere and function() api.nvim_set_current_win(other_window()) end
+      if require("straps-org.results").open(row.result, before) then M.refresh() end
+    elseif row and row.agent then run_for(row, "agent_open") elseif is_on_title() then say("there is no heading on this line") end
     return
   end
   local row = find_row(item)
@@ -1111,6 +1122,14 @@ end
 
 local help
 
+local function with_result(use)
+  return function()
+    local row = row_here()
+    if not (row and row.result) then return say("there is no result of an unattended run on this line") end
+    use(row.result)
+  end
+end
+
 local KEYS = {
   { "<CR>", function() M.open_item(false) end, "open the heading here" },
   { "<Tab>", function() M.open_item(true) end, "open the heading in another window" },
@@ -1141,6 +1160,10 @@ local KEYS = {
   { "X", function() M.act("clock_cancel") end, "drop the running clock" },
   { "c", function() require("straps-org.capture").start(nil, { day = (row_here() or {}).day }) end,
     "write a new note or task for this day" },
+  { "x", with_result(function(result) require("straps-org.results").remove(result) M.refresh() end),
+    "remove the result of an unattended run" },
+  { "Y", with_result(function(result) say(require("straps-org.results").copy(result), vim.log.levels.INFO) end),
+    "copy the note that the run could not write" },
   { "r", function() index.refresh() M.refresh() end, "read the files again" },
   { "q", close, "close" },
   { "g?", function() help() end, "this list" },
@@ -1166,6 +1189,7 @@ end
 
 local function attach(buf)
   for _, each in ipairs(KEYS) do vim.keymap.set("n", each[1], each[2], { buffer = buf, desc = "Org: " .. each[3], nowait = true }) end
+  if not mappings.has_global("n", "v") then chord.wait_for_second(buf, { "n" }, "v", true) end
   vim.keymap.set("n", config.options().prefix, function()
     local held = hold_here()
     local name = menu.read(nil, elsewhere_actions(), nil, menu.GROUPS)

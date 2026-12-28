@@ -1,7 +1,11 @@
 { pkgs, modules, package, exportPrograms }:
 let
   lib = pkgs.lib;
-  evaluate = module: config: (lib.evalModules {
+  evaluate = evaluateWith pkgs;
+  systemWith = isLinux: pkgs // { stdenv = pkgs.stdenv // { hostPlatform = pkgs.stdenv.hostPlatform // { inherit isLinux; }; }; };
+  onLinux = evaluateWith (systemWith true) modules.default { plugins."straps-org".enable = true; };
+  onMac = evaluateWith (systemWith false) modules.default { plugins."straps-org".enable = true; };
+  evaluateWith = pkgs: module: config: (lib.evalModules {
     specialArgs = { inherit pkgs; };
     modules = [
       {
@@ -29,14 +33,16 @@ let
     extraConfigLua = "require('straps').setup({})";
   };
   registration = "require('straps-org').setup({})\n";
+  notifyPrograms = lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.libnotify;
   predicates = {
     disabledPackages = disabled.extraPlugins == [ ] && disabled.extraPackages == [ ];
     disabledLua = disabled.extraConfigLua == "";
     defaultPackage = map toString enabled.extraPlugins == [ (toString package) ];
-    defaultPrograms = enabled.extraPackages == [ ];
+    linuxPrograms = map toString onLinux.extraPackages == [ (toString pkgs.libnotify) ];
+    macPrograms = onMac.extraPackages == [ ];
     enabledLua = enabled.extraConfigLua == registration;
     customPackage = map toString custom.extraPlugins == [ (toString pkgs.emptyDirectory) ];
-    customPrograms = map toString custom.extraPackages == map toString exportPrograms;
+    customPrograms = map toString custom.extraPackages == map toString (notifyPrograms ++ exportPrograms);
     aliasPackages = map toString named.extraPlugins == map toString enabled.extraPlugins;
     aliasLua = named.extraConfigLua == enabled.extraConfigLua;
     registrationOrder = ordered.extraConfigLua == "require('straps').setup({})\n${registration}";

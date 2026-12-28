@@ -57,6 +57,7 @@ M.defaults = {
   agents = { models = {}, states = { running = "", waiting = "", done = "REVIEW", stopped = "", failed = "" } },
   remind = { active = false, before = { 10, 0 }, kinds = { deadline = true, scheduled = true, date = true }, all_day = false,
     notify = false },
+  schedule = { day_starts = "9:00" },
 }
 
 local options = vim.deepcopy(M.defaults)
@@ -242,6 +243,16 @@ local function remind_options(given, new)
   end
 end
 
+local function schedule_options(given, new)
+  check(type(given) == "table", "schedule must be a table")
+  for name, value in pairs(given) do
+    check(name == "day_starts", "schedule: unknown option " .. tostring(name))
+    local hour, minute = tostring(value):match("^(%d%d?):(%d%d)$")
+    check(hour and tonumber(hour) < 24 and tonumber(minute) < 60, "schedule.day_starts must be a time such as 9:00")
+    new.day_starts = value
+  end
+end
+
 local function exporter_options(given)
   check(type(given) == "table", "exporters must be a table")
   local out = {}
@@ -384,8 +395,9 @@ local function agent_options(given, agents)
 end
 
 local RESERVED = {
-  AGENT = true, AGENT_LAST = true, ARCHIVE = true, BUDGET = true, CATEGORY = true, CHECK = true, COOKIE_DATA = true, CUSTOM_ID = true,
-  DEPENDS = true, EFFORT = true, END = true, ID = true, LAST_REPEAT = true, MODEL = true, PROPERTIES = true, REPEAT_TO_STATE = true,
+  AGENT = true, AGENT_LAST = true, ARCHIVE = true, AUTOSTART = true, BUDGET = true, CATEGORY = true, CHECK = true, COOKIE_DATA = true,
+  CUSTOM_ID = true, DEPENDS = true, EFFORT = true, END = true, ID = true, LAST_REPEAT = true, MODEL = true, PROPERTIES = true,
+  REPEAT_TO_STATE = true,
   TOOLS = true, UNNUMBERED = true,
 }
 
@@ -452,6 +464,7 @@ function M.setup(opts)
   end
   new.exporters = exporter_options(opts.exporters or {})
   remind_options(opts.remind or {}, new.remind)
+  schedule_options(opts.schedule or {}, new.schedule)
   if opts.motion ~= nil then
     flag(opts.motion, "motion")
     new.motion = opts.motion

@@ -34,6 +34,23 @@ end
 define("fn.provider", "fn", "return function(request, ctx) return _G.reply(request, ctx) end")
 define("fn.anthropic_api_key", "fn", "return function() return 'fixture', 'env' end")
 define("hook.confirm", "hook", "return function() return true end")
+if options.classifier then
+  define("hook.guard.wait_test", "hook", [=[return function(op, name, _, given)
+    if op == "before" and name == "bash" and _G.guard_wait then
+      given.await(function(resolve) vim.defer_fn(function() resolve() end, _G.guard_wait) end)
+    end
+    return true
+  end]=])
+  vim.opt.runtimepath:prepend(options.classifier)
+  require("straps_classifier").setup({ models = { typesafe = "judge" }, best_effort = { enabled = true, acknowledge_risk = true,
+    disclosure_approved = true, auto = true, second_judge = false, adapter = { name = "typesafe", votes = 1 } } })
+  _G.verdict, _G.verdicts = { "ok", "fine" }, 0
+  require("straps_classifier.best_effort").verdict = function(name)
+    if name ~= "bash" then return "ok", "fine" end
+    _G.verdicts = _G.verdicts + 1
+    return _G.verdict[1], _G.verdict[2], nil, _G.verdict[3]
+  end
+end
 define("tool.wait", "tool", "return function(input, ctx) _G.hold(ctx) return 'done' end", { capability = "read" })
 function _G.hold(ctx)
   ctx.await(function(done)
@@ -112,7 +129,7 @@ function M.begin(options)
   local child = start(options.width or 110, options.height or 40, options.shows_messages)
   local folder = options.folder or vim.uv.fs_realpath(vim.fs.dirname(vim.fn.tempname())) .. "/" .. vim.fs.basename(vim.fn.tempname())
   child.lua(PREPARE, straps, folder, { states = options.states, todo = options.todo, PAUSE = options.PAUSE, LOOK = options.LOOK,
-    TELL = options.TELL })
+    TELL = options.TELL, classifier = options.classifier })
   local N = { child = child, folder = folder, lua = child.lua, told = {} }
 
   function N.put(name, text) vim.fn.writefile(vim.split(text, "\n"), folder .. "/" .. name) end

@@ -1,10 +1,10 @@
+local classifier = require("straps-org.classifier")
 local config = require("straps-org.config")
 local parse = require("straps-org.parse")
 local sessions = require("straps-org.sessions")
 
 local M = {}
 
-local UNLIMITED = { lua = true, define = true }
 local LARGEST = 2 ^ 53
 local NAMES = { "TOOLS", "MODEL", "BUDGET" }
 
@@ -47,11 +47,21 @@ local function levels_of(outline, heading)
   return out
 end
 
+function M.written(outline, heading)
+  local out = {}
+  for position, level in ipairs(levels_of(outline, heading)) do
+    for _, each in ipairs(level) do
+      out[#out + 1] = ("%d %s%s %s"):format(position, each.name, each.adds and "+" or "", each.value or each.invalid)
+    end
+  end
+  return out
+end
+
 local function read_tools(value, known, say)
   local out = {}
   for word in value:gmatch("[^%s,]+") do
     local category = known[word] and word or sessions.tool_category(word)
-    if UNLIMITED[category] then say(("TOOLS cannot allow %s, because an agent with it can change its own limits"):format(word))
+    if category == "define" then say(("TOOLS cannot allow %s, because Straps asks about each definition"):format(word))
     elseif not category then say(("TOOLS has the unknown word %s"):format(word))
     else out[word] = known[word] or category end
   end
@@ -153,8 +163,8 @@ end
 
 local function check_kind(limits, tool, category)
   if not (limits.tools or limits.budget) then return nil end
-  if UNLIMITED[category] then
-    return ("the limits of this heading do not allow %s, because it can change them"):format(tool)
+  if category == "define" then
+    return ("the limits of this heading do not allow %s, because Straps asks about each definition"):format(tool)
   end
   if limits.tools and not (category and covers(limits.tools, tool, category)) then
     local kinds, names = {}, {}
@@ -163,6 +173,13 @@ local function check_kind(limits, tool, category)
     if #names > 0 then allowed = "the tools " .. table.concat(names, ", ") .. (allowed and " and " .. allowed or "") end
     return ("the heading allows %s only, and %s is of the kind %s"):format(allowed, tool, tostring(category or "unknown"))
   end
+  local missing = category == "lua" and classifier.missing()
+  if missing then return ("Lua can change the limits of this heading, so %s needs a check of each call, and %s"):format(tool, missing) end
+end
+
+function M.lua_problem(limits)
+  local missing = limits.tools and M.includes(limits, "lua") and classifier.missing()
+  return missing and ("TOOLS allows lua, which can change these limits, so each call needs a check, and %s"):format(missing) or nil
 end
 
 function M.check(session, tool, category, input)

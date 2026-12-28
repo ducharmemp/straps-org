@@ -9,7 +9,7 @@ local messages = require("straps-org.messages")
 local query = require("straps-org.query")
 local strap = require("straps-org.strap")
 
-local M = {}
+local M = { LONGEST_WAIT = 5000 }
 local api, fn = vim.api, vim.fn
 local SHOWN_FOR, DAY, ROWS = 30000, 1440, 6
 local LATEST = DAY
@@ -219,13 +219,23 @@ function M.setup()
   end))
 end
 
-local function desktop(each)
-  local title, text = ("%s %s"):format(each.time, each.when), each.title .. "\n" .. each.category
+function M.desktop_command(title, text, with_osascript)
   if fn.executable("notify-send") == 1 then
     local plain = text:gsub("[&<>]", { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;" })
-    return vim.system({ "notify-send", "--app-name=straps-org", "--", title, plain })
+    return { "notify-send", "--app-name=straps-org", "--", title, plain }
   end
-  if fn.executable("terminal-notifier") == 1 then return vim.system({ "terminal-notifier", "-title", title, "-message", "\\" .. text }) end
+  if fn.executable("terminal-notifier") == 1 then return { "terminal-notifier", "-title", title, "-message", "\\" .. text } end
+  if with_osascript and fn.executable("osascript") == 1 then
+    return { "osascript", "-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run",
+      title, text }
+  end
+end
+
+local function show_or_print(each)
+  local title, text = ("%s %s"):format(each.time, each.when), each.title .. "\n" .. each.category
+  local argv = M.desktop_command(title, text)
+  local ok, result = pcall(function() return argv and vim.system(argv):wait(M.LONGEST_WAIT) end)
+  if ok and result and result.code == 0 and result.signal == 0 then return end
   io.stdout:write(title .. "  " .. text:gsub("\n", "  ") .. "\n")
 end
 
@@ -235,10 +245,7 @@ local function tell_outside()
   local list = vim.tbl_map(M.describe, M.between(now - 1, now))
   local own = config.options().remind.notify
   if own and #list > 0 then own(list) end
-  for _, each in ipairs(own and {} or list) do
-    local process = desktop(each)
-    if process then process:wait(5000) end
-  end
+  for _, each in ipairs(own and {} or list) do show_or_print(each) end
   if unread then io.stderr:write("straps-org: reminders can be missing: " .. unread .. "\n") end
 end
 

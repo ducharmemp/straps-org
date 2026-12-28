@@ -58,6 +58,7 @@ local OPTIONS = { toc = "table of contents", num = "numbers of headings", H = "d
     arch = "archived headings", ["|"] = "tables",
   ["*"] = "bold and italic text", tex = "LaTeX", inline = "code in the text" }
 local PROPERTIES = { ID = "names this heading for links", CUSTOM_ID = "a short name for links", CATEGORY = "category in the agenda",
+  AUTOSTART = "start an agent when SCHEDULED is due",
   EFFORT = "planned time", ORDERED = "children are done in order",
   NOBLOCKING = "open children do not block", COOKIE_DATA = "what the counter counts", ARCHIVE = "where this heading is archived",
     LOGGING = "what is logged", LOG_INTO_DRAWER = "drawer of the log",
@@ -66,8 +67,8 @@ local PROPERTIES = { ID = "names this heading for links", CUSTOM_ID = "a short n
   EXPORT_TITLE = "title of an export", EXPORT_OPTIONS = "options of an export", UNNUMBERED = "no number in an export",
     VISIBILITY = "how it is folded", LOCATION = "place in the calendar",
   ["header-args"] = "arguments of every block below", DIR = "folder of the attachments" }
-local VALUES = { ORDERED = { "t" }, NOBLOCKING = { "t" }, STYLE = { "habit" }, COOKIE_DATA = { "todo", "checkbox", "todo recursive",
-  "checkbox recursive" },
+local VALUES = { AUTOSTART = { "ask", "unattended" }, ORDERED = { "t" }, NOBLOCKING = { "t" }, STYLE = { "habit" },
+  COOKIE_DATA = { "todo", "checkbox", "todo recursive", "checkbox recursive" },
   VISIBILITY = { "folded", "children", "content", "all" }, UNNUMBERED = { "t" }, LOGGING = { "nil", "logdone", "lognotedone",
     "logrepeat" } }
 local LINK_TYPES = { file = "a file", id = "a heading with an ID", https = "a web page", http = "a web page", mailto = "a mail address",

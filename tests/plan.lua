@@ -90,7 +90,8 @@ test("the question names each step, the sum, the added sentences and what yes wr
   has("Before you begin, read these earlier headings with org_read. Their states say what was finished:\n- id:q0  Before\n")
   has("This heading is part of a plan. When the work is complete, write the result below this heading and set it to DONE with org_update. "
     .. "If you cannot complete it, leave the state as it is and say why.\n\n* TODO One\n")
-  has("A step before this one can use the network, and this step can run commands. Harmful text from the network could make it run a harmful command")
+  has("A step before this one can use the network, and this step can run commands or Lua code. Harmful text from the network could "
+    .. "make it run harmful commands or code")
   T.eq(nil, N.get(file):find("q0\n:BUDGET"))
   T.eq(1, select(2, N.get(file):gsub(":ID: q0", "")))
   N.key("n")
@@ -106,6 +107,20 @@ test("limits without org_update or org_read are warned about", function(file)
   T.eq(1, select(2, shown:gsub("TOOLS do not allow org_update, so the plan pauses after this step until you set it to DONE", "")))
   T.eq(1, select(2, shown:gsub("TOOLS do not allow org_read, so it cannot read earlier results", "")))
   T.eq(nil, shown:find("can use the network", 1, true))
+end)
+
+test("a step that can run Lua after a step that can is warned about", function(file)
+  N.lua("package.loaded['straps_classifier'] = { installed = true, effective = function() return { best_effort = { auto = true } } end }")
+  for _, case in ipairs({ { "lua", "lua", true }, { "lua", "read", false }, { "read", "lua", false }, { "net", "lua", true }, { "lua",
+    "exec", true } }) do
+    N.open(file, made.text({ { title = "One", id = "u1", more = { ":TOOLS: org_update " .. case[1] } },
+      { title = "Two", id = "u2", depends = "previous", more = { ":TOOLS: org_update " .. case[2] } } }))
+    N.act("agent_plan")
+    local shown = N.question() or error(vim.inspect(N.notices()))
+    T.eq({ case, case[3] }, { case, shown:find("this step can run commands or Lua code", 1, true) ~= nil })
+    N.key("n")
+  end
+  N.lua("package.loaded['straps_classifier'] = nil")
 end)
 
 local WRONG = {
@@ -908,7 +923,7 @@ test("the question comes again when a line of it is not true any more", function
   N.lua("let_go()")
   N.idle()
   N.yes()
-  assert(N.question():find("The headings changed since the question, so nothing was started yet", 1, true))
+  assert(N.question():find("The headings or a check changed since the question, so nothing was started yet", 1, true))
   assert(N.question():find("One    failed, yes does not start it again", 1, true))
   assert(N.question():find('Yes accepts this list and starts nothing now. The plan goes on after you press ,mc at "One", or set it to DONE', 1, true))
   N.yes()

@@ -82,7 +82,8 @@ local files = {
       priority = { type = "string", description = "One letter, such as A." },
       scheduled = { type = "string", description = "Start date, such as 2026-12-31 14:00 +1w or tomorrow. A time, repeater or "
         .. "warning that you leave out stays. An end time stays if it is after the start. "
-        .. "To remove one, first give empty text, then the date in a second call." },
+        .. "To remove one, first give empty text, then the date in a second call. Only the user changes the dates of a heading with "
+        .. "AUTOSTART. DONE moves a repeated date." },
       deadline = { type = "string", description = "Due date, written and kept the same way." },
       properties = { type = "object", additionalProperties = { type = "string" }, description = "Names and values to set." },
       note = { type = "string", description = "Note for the log of the heading, with the time." },
@@ -107,9 +108,9 @@ local files = {
         .. "stand beside each other:\n* TODO Build\n:PROPERTIES:\n:ID: step:build\n:END:\n* TODO Ship\n:PROPERTIES:\n"
         .. ":DEPENDS: step:build user\n:END:\nDEPENDS holds one or more words with spaces between them: step:NAME of a heading in this text "
         .. "or in steps, the ID of a heading in this file, previous (the nearest earlier heading beside it with a state), or user (asks "
-        .. "the user again). You cannot change DEPENDS later. Only the user sets TOOLS, MODEL, CHECK and BUDGET, and each step needs a "
-        .. "BUDGET, its own or one from above: tell the user which steps have none. A heading with a state that you add right before "
-        .. "a step with previous pauses a running plan." },
+        .. "the user again). You cannot change DEPENDS later. Only the user sets TOOLS, MODEL, CHECK, AUTOSTART and BUDGET, and each step "
+        .. "needs a BUDGET, its own or one from above: tell the user which steps have none. A heading with a state that you add "
+        .. "right before a step with previous pauses a running plan." },
       steps = { type = "object", additionalProperties = { type = "string" }, description = "NAME and address of each existing heading "
         .. 'that DEPENDS names as step:NAME, such as {"tests": "id:…"}. It gets an ID if it has none.' },
       create = { type = "boolean", description = "Make the file if it does not exist. Default false." },

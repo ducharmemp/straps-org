@@ -108,6 +108,8 @@ end
 local PLACES = {
   { "config", "", "inside the Neovim config directory" }, { "data", "/site", "inside the Neovim data site directory" },
   { "data", "/straps/trusted.json", "the straps trust store" }, { "state", "/straps-org/trusted.json", "the straps-org trust store" },
+  { "state", "/straps-org/approved.json", "the straps-org approval store" },
+  { "state", "/straps-org/schedule", "inside the straps-org schedule directory" },
   { "state", "/straps/session-tools", "inside the straps session tool store" },
 }
 

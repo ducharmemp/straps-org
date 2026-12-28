@@ -1080,14 +1080,14 @@ end
 
 function M.touch(buf, id)
   local state = buffers[buf]
-  if not state or not id or #address.holders(state.outline, id) == 0 then return false end
+  if not state or id == nil or id and #address.holders(state.outline, id) == 0 then return false end
   for _, info in pairs(state.facts) do if info.id == id then info.now = nil end end
   for _, held in pairs(windows) do if held.buf == buf then held.touched[id] = true end end
   return true
 end
 
 local function note_touched(win, held, state)
-  if not next(held.touched) then return end
+  if next(held.touched) == nil then return end
   local touched = held.touched
   held.touched = {}
   for row in pairs(held.drawn) do
@@ -1139,7 +1139,7 @@ function M.next_step()
   running = {}
   for win, held in pairs(windows) do
     for id in pairs(ids) do M.touch(held.buf, id) end
-    if next(held.touched) and api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == held.buf and is_in_tab(win) then
+    if next(held.touched) ~= nil and api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == held.buf and is_in_tab(win) then
       M.refresh(win)
       is_changed = true
     end

@@ -131,6 +131,20 @@ test("a block is edited in its language and written back", function()
   T.eq(CODE, child.text())
 end)
 
+test("the keys of a block window work after a pause between them", function()
+  for _, enter in ipairs({ "", "i" }) do
+    for second, first_line in pairs({ ["<C-k>"] = "    local a = 1", ["<C-c>"] = "    new", ["'"] = "    new" }) do
+      begin()
+      H.map("n", "<C-k>", "<C-w><C-k>")
+      child.keys(",'")
+      child.keys("ccnew<Esc>" .. enter)
+      H.keys_after_timeout("<C-c>", second)
+      T.eq({ enter, second, 1, "n", first_line }, { enter, second, child.lua("return #vim.api.nvim_list_wins()"),
+        child.lua("return vim.api.nvim_get_mode().mode"), child.lines()[4] })
+    end
+  end
+end)
+
 test("a changed block is not overwritten, and closing without writing says so", function()
   begin()
   child.keys(",'")

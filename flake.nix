@@ -12,6 +12,7 @@
         pname = "straps-org";
         version = self.shortRev or self.dirtyShortRev or "dev";
         src = self;
+        nvimSkipModules = [ "straps-org.search_process" "straps-org.pandoc_filter" ];
         meta.description = "Org files in Neovim, drawn as straps, for you and the agents of straps.nvim";
         meta.license = pkgs.lib.licenses.mit;
       };
@@ -21,7 +22,7 @@
         (pkgs.texliveSmall.withPackages (ps: [ ps.wrapfig ps.ulem ps.jknapltx ]))
       ];
 
-      suitesWithStraps = [ "agents" "checks" "paths" "plan" "plan_random" "run_blocks" "save" "save_random" "save_sequence" "sessions" "setup" "share" "share_model" "tools" "tutorial_agents" ];
+      suitesWithStraps = [ "agents" "approval" "checks" "paths" "plan" "plan_random" "run_blocks" "save" "save_random" "save_sequence" "schedule" "schedule_run" "schedule_system" "sessions" "setup" "share" "share_model" "tools" "tutorial_agents" ];
       suitesWithTimes = [ "speed" ];
     in
     {
@@ -60,7 +61,8 @@
             };
             config = lib.mkIf cfg.enable {
               extraPlugins = [ cfg.package ];
-              extraPackages = lib.mkIf cfg.exportPrograms (mkExportPrograms pkgs);
+              extraPackages = lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.libnotify
+                ++ lib.optionals cfg.exportPrograms (mkExportPrograms pkgs);
               extraConfigLua = lib.mkAfter ''
                 require('straps-org').setup(${lib.generators.toLua { } cfg.settings})
               '';

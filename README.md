@@ -18,7 +18,7 @@ In the window, each heading is a strap with its title in the buckle and its stat
 - **Export:** HTML, Markdown, plain text and calendar files. With pandoc also Word, OpenDocument, EPUB, LaTeX and reStructuredText, and with pdflatex PDF.
 - **Work with agents:** give a heading to an agent. The heading shows what the agent does, what it asks, and the time and tokens it used. You allow or deny its requests there. Properties limit its tools, model and tokens. With straps-exoskeleton, sessions also share notebooks with you: see `:help straps-org-notebooks`.
 
-straps-org makes no network requests of its own. A heading that you give to an agent goes to your session's provider, and so does what an agent reads from your Org files with the `org_*` tools. Every Straps session, not only the agent of a heading, gets tools that read and change the files in `files` and in the folder `notebooks`. When a notebook is saved, its changes go to the providers of the sessions that get notices, and can start runs. Straps keeps a transcript of each session on your computer. See `:help straps-org-data`.
+straps-org makes no network requests of its own. A heading that you give to an agent goes to your session's provider, and so does what an agent reads from your Org files with the `org_*` tools. Every Straps session, not only the agent of a heading, gets tools that read and change the files in `files` and in the folder `notebooks`. When a notebook is saved, its changes go to the providers of the sessions that get notices, and can start runs. Straps keeps a transcript of each session on your computer. With Straps and straps-classifier, the command of a source block that you run, and of a check that a plan runs, goes to the providers of the classifier's judges before it runs, unless a rule or a code check of the classifier decides first; the request also holds the working folder, facts about the files that the command names, sentences of the instruction files for agents (such as `AGENTS.md`) that limit an action, and the classifier's settings `operator_scope` and `environment`. See `:help straps-org-data`.
 
 ## Requirements
 
@@ -71,7 +71,24 @@ Nixvim: add the input `inputs.straps-org.url = "github:ducharmemp/straps-org";`,
 }
 ```
 
-If you use agents, also import the module of Straps and set `plugins.straps.enable = true`. `exportPrograms` adds pandoc and a LaTeX with pdflatex, which is a large download. It is off by default.
+If you use agents, also import the module of Straps and set `plugins.straps.enable = true`. `exportPrograms` adds pandoc and a LaTeX with pdflatex, which is a large download. It is off by default. On Linux, the module adds `notify-send`.
+
+### Notifications on Linux
+
+`notify-send` is optional. The timer for scheduled tasks (`:Org schedule on`) and the reminders command for cron use it to show notifications while no Neovim is open. Without it, the timer uses `busctl`, which is part of systemd, and the reminders command prints its text. If neither program is there, `:Org schedule on` says so.
+
+| System | Install `notify-send` |
+|---|---|
+| Debian, Ubuntu | `sudo apt install libnotify-bin` |
+| Fedora | `sudo dnf install libnotify` |
+| Arch | `sudo pacman -S libnotify` |
+| openSUSE | `sudo zypper install libnotify-tools` |
+| Alpine | `apk add libnotify` as root |
+| NixOS | `environment.systemPackages = [ pkgs.libnotify ];` |
+
+The Nixvim modules of straps-org and straps-suite bring it. If you use the overlay or the package, add `extraPackages = [ pkgs.libnotify ];` to `programs.neovim` of Home Manager, or use the line for NixOS.
+
+A desktop such as GNOME or KDE displays the notifications. With a small window manager, start a program that displays them, for example dunst or mako.
 
 Run `:checkhealth straps-org` afterwards. It names what is missing and the next step.
 
@@ -118,7 +135,7 @@ Press `<Leader>ovv` on the block. A question shows the whole text that bash gets
 :END:
 ```
 
-The agent of this heading may use tools that read, and `org_update`. It stops after the answer that crosses 200,000 tokens, counted from the moment when you start or continue it. The tools of Straps that edit files cannot change these lines. These limits are not a sandbox: if `exec` is allowed, a shell command can get around them. See `:help straps-org-agent-limits`.
+The agent of this heading may use tools that read, and `org_update`. It stops after the answer that crosses 200,000 tokens, counted from the moment when you start or continue it. The tools of Straps that edit files cannot change these lines. These limits are not a sandbox: if `exec` or `lua` is allowed, a shell command or Lua code can get around them. See `:help straps-org-agent-limits`.
 
 ## Plans
 
@@ -155,7 +172,26 @@ make test
 #+end_src
 ```
 
-When the agent has set DONE, the plan runs this block, and the next step starts only if it ends with exit code 0. The question shows the whole text of the check first. After your yes, the check runs without another question and with your rights, and `TOOLS` does not limit it. A passed check says only what its command tests: an agent that may edit files can change the tests that the block calls. See `:help straps-org-plans` and `:help straps-org-plan-checks`.
+When the agent has set DONE, the plan runs this block, and the next step starts only if it ends with exit code 0. The question shows the whole text of the check first. After your yes, the check runs without another question and with your rights, and `TOOLS` does not limit it. A guard of Straps can still refuse the check or ask about it. Your yes also answers an objection of straps-classifier to this exact text, except about a text that names a control of the editor or of the classifier. A passed check says only what its command tests: an agent that may edit files can change the tests that the block calls. See `:help straps-org-plans` and `:help straps-org-plan-checks`.
+
+## Scheduled tasks
+
+```org
+* TODO Summarize the week
+SCHEDULED: <2027-01-01 Fri 16:00 ++1w>
+:PROPERTIES:
+:TOOLS: read org_update
+:BUDGET: 50000
+:AUTOSTART: ask
+:END:
+Read the notes of this week in ~/org and write five lines.
+```
+
+On Friday at 16:00, an open Neovim shows one message. `<Leader>omd` opens the question with the whole text, and `y` starts the agent. When the agent sets DONE, the date moves to the next Friday. With `ask`, nothing starts without your yes. See `:help straps-org-scheduled`.
+
+`:Org schedule on` lets systemd or launchd look every 10 minutes, so that a notification of the desktop tells you while no Neovim is open. It shows the files that it writes and asks first. The part for macOS was not tried on a Mac yet. See `:help straps-org-timer`.
+
+With `:AUTOSTART: unattended`, the timer starts the agent without you. This needs straps-classifier in auto mode, which checks the calls of the agent except `spawn`, `spawn_wait` and `send_message`, and your approval: press `<Leader>oma` at the heading and then `a`. If the text is different when the task is due, the approval ends. The agent works in the folder itself and not in a copy, so write rules such as "do not push" at the start of the text. The agenda shows under "Ran without you" what happened. Read `:help straps-org-unattended` first, because it names the limits.
 
 ## Documentation
 

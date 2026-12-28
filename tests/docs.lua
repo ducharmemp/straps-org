@@ -56,7 +56,7 @@ local function documented_options()
 end
 
 local GROUPS = { agenda = true, clock = true, source = true, export = true, remind = true, agents = true,
-  formulas = true, columns = true }
+  formulas = true, columns = true, schedule = true }
 
 T.test("the help names every option with its default", function()
   local names, options = {}, {}
@@ -143,7 +143,7 @@ end)
 T.test("the help lists the views of the command", function()
   local found = {}
   for name in table.concat(chapter("straps-org-commands"), "\n"):gmatch("\n:Org (%l+)") do found[#found + 1] = name end
-  T.eq(sorted(vim.tbl_keys(require("straps-org.agenda").commands)), sorted(found))
+  T.eq(sorted(vim.list_extend({ "schedule" }, vim.tbl_keys(require("straps-org.agenda").commands))), sorted(found))
 end)
 
 T.test("the help lists the export formats with their keys", function()
@@ -264,7 +264,7 @@ T.test("the help lists the kinds of TOOLS, the words of STARTUP and the fields o
   local limits = table.concat(chapter("straps-org-agent-limits"), " "):gsub("%s+", " ")
   for name in limits:match("The kinds are (.-)%. "):gmatch("[%l_]+") do if name ~= "and" then shown[#shown + 1] = name end end
   local expected, refused, denied = {}, {}, {}
-  for name in source("limits"):match("local UNLIMITED = (%b{})"):gmatch("([%l_]+) = true") do refused[#refused + 1] = name end
+  for name in source("limits"):gmatch('category == "([%l_]+)" then say%(%("TOOLS cannot allow') do refused[#refused + 1] = name end
   for name in source("sessions"):match("local CATEGORIES = (%b{})"):gmatch('"([%l_]+)"') do
     if not vim.list_contains(refused, name) then expected[#expected + 1] = name end
   end
@@ -678,6 +678,7 @@ local function health(prepare)
       said[#said + 1] = { kind = kind, text = text, advice = advice }
     end
   end
+  require("straps-org.timer").report = function() return { "The timer is off." }, {} end
   local restore = prepare and prepare() or function() end
   local ok, problem = pcall(function()
     package.loaded["straps-org.health"] = nil
@@ -765,7 +766,23 @@ T.test("the health check says what orgmode.nvim, optional programs and Straps wi
   assert(text:find("ok Straps found. Headings with TOOLS or BUDGET can be given to agents.", 1, true), text)
 end)
 
-T.test("the health check names orgmode.nvim, a missing setup, an old Neovim and an old Straps", function()
+local function without_straps(body)
+  local function unload()
+    local out = {}
+    for name, module in pairs(package.loaded) do
+      if name == "straps" or vim.startswith(name, "straps.") or name == "straps-org.sessions" then out[name] = module end
+    end
+    for name in pairs(out) do package.loaded[name] = nil end
+    return out
+  end
+  local kept = unload()
+  local ok, problem = xpcall(body, debug.traceback)
+  unload()
+  for name, module in pairs(kept) do package.loaded[name] = module end
+  if not ok then error(problem, 0) end
+end
+
+T.test("the health check names orgmode.nvim, a missing setup, an old Neovim and an old Straps", function() without_straps(function()
   config.setup({ notebooks = vim.fn.tempname() })
   vim.o.packpath = vim.env.VIMRUNTIME
   local org, mappings = require("straps-org"), require("straps-org.mappings")
@@ -802,4 +819,4 @@ T.test("the health check names orgmode.nvim, a missing setup, an old Neovim and 
   assert(disabled:find("info vim.g.straps_org_disabled is set", 1, true) and not disabled:find("The setup of straps-org", 1, true), disabled)
   assert(text:find("is too old. straps-org needs 0.12", 1, true), text)
   assert(text:find("warn Headings cannot be given to agents, because Straps is too old or damaged", 1, true), text)
-end)
+end) end)

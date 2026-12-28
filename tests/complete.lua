@@ -53,6 +53,14 @@ test("lists follow changes, and odd states, numbers and names are offered", func
   T.eq({ "*Zebra" }, after)
 end)
 
+test("AUTOSTART and its words are offered in the drawer", function()
+  H.begin({ ["a.org"] = "* TODO Alpha\n" })
+  child.lua("_G.first = nil")
+  H.edit("a.org")
+  gives(":AUTO", 0, { ":AUTOSTART: " }, { "* A", ":PROPERTIES:" })
+  T.eq({ "ask", "unattended" }, gives(":AUTOSTART: ", 12, { "ask", "unattended" }, { "* A", ":PROPERTIES:" }))
+end)
+
 test("functions are offered in a formula line", function()
   H.begin({ ["a.org"] = "| 1 |\n" })
   H.edit("a.org")

@@ -2,6 +2,7 @@ local address = require("straps-org.address")
 local change = require("straps-org.change")
 local config = require("straps-org.config")
 local counters = require("straps-org.counters")
+local date = require("straps-org.date")
 local depends = require("straps-org.depends")
 local disk = require("straps-org.disk")
 local limits = require("straps-org.limits")
@@ -9,12 +10,13 @@ local lists = require("straps-org.lists")
 local logbook = require("straps-org.logbook")
 local meaning = require("straps-org.meaning")
 local parse = require("straps-org.parse")
+local request_text = require("straps-org.request")
 local structure = require("straps-org.structure")
 local text = require("straps-org.text")
 
 local M = {}
 
-local PROTECTED = { "TOOLS", "MODEL", "BUDGET", "DEPENDS", "CHECK" }
+local PROTECTED = { "TOOLS", "MODEL", "BUDGET", "DEPENDS", "CHECK", "AUTOSTART" }
 
 local function refuse(reason, message, more) error(vim.tbl_extend("force", { reason = reason, message = message }, more or {}), 0) end
 local function need(condition, message) if not condition then refuse("invalid", message) end end
@@ -509,7 +511,7 @@ local function limits_of(outline)
       own[line.name] = (own[line.name] or "") .. (line.adds and "\n+" or "\n=") .. line.value
     end
     for name, lines in pairs(own) do effective[name] = lines .. "\n^" .. (above[name] or "") end
-    effective.DEPENDS, effective.CHECK = nil, nil
+    effective.DEPENDS, effective.CHECK, effective.AUTOSTART = nil, nil, nil
     return { own = own, effective = effective, id = heading and parse.property(section, "ID") or nil, section = section }
   end
   out[0] = read(nil)
@@ -688,6 +690,34 @@ local function check_same_owner(before, after, old, new)
   end
 end
 
+local function refuse_dates(heading)
+  refuse("protected", ('an agent cannot change the dates of "%s", because this heading has AUTOSTART'):format(address.title(heading)))
+end
+
+local function check_dates(state, before, old)
+  for index, heading in ipairs(state.outline.headings) do
+    local origin = state.origin[index]
+    if old[origin] and old[origin].own.AUTOSTART and not (state.repeated and state.repeated[origin]) then
+      local was, now = parse.planning(before, before.headings[origin]), parse.planning(state.outline, heading)
+      for _, name in ipairs({ "scheduled", "deadline" }) do
+        if (was[name] and date.format(was[name])) ~= (now[name] and date.format(now[name])) then refuse_dates(heading) end
+      end
+    end
+  end
+end
+
+local function note_repeated(state, before, old, jobs)
+  state.repeated = {}
+  for _, job in ipairs(jobs) do
+    local index = job.reached and job.heading and job.heading.index
+    if index then state.repeated[index] = true end
+    local planning = index and job.operation.planning
+    if planning and old[index].own.AUTOSTART and (planning.scheduled ~= nil or planning.deadline ~= nil) then
+      refuse_dates(before.headings[index])
+    end
+  end
+end
+
 local function check_headings(state, before, old, new, moves_limits, is_new)
   local function compare(a, b, place, is_new_step)
     for _, name in ipairs(PROTECTED) do
@@ -696,6 +726,7 @@ local function check_headings(state, before, old, new, moves_limits, is_new)
     end
   end
   compare(old[0].own, new[0].own, " at the top of the file")
+  check_dates(state, before, old)
   local kept = {}
   for index, heading in ipairs(state.outline.headings) do
     local place, origin = ('"%s"'):format(address.title(heading)), old[state.origin[index]]
@@ -864,6 +895,54 @@ local function check_plugin_lines(state, before, old_limits, new_limits, assigne
   check_open_clocks({ before }, { state.outline }, is_raw and same_heading(before, state.outline) or same_origin, assigned)
 end
 
+local function refuse_fixed(heading)
+  refuse("protected", ('an agent cannot change "%s" or what is below it during this run. Only state and note of org_update are allowed')
+    :format(address.title(heading)))
+end
+
+local function fixed_headings(outline, assigned)
+  local out, ids = {}, nil
+  for id, record in pairs(assigned) do
+    if record.is_fixed then
+      ids = ids or address.ids(outline)
+      out[id] = (ids[id] or {})[1] or nil
+    end
+  end
+  return out
+end
+
+local function check_fixed(before, after, assigned, is_raw)
+  for id, old in pairs(fixed_headings(before, assigned)) do
+    local found = address.ids(after)[id] or {}
+    local new = #found == 1 and found[1]
+    if not new then refuse_fixed(old) end
+    local is_same = vim.deep_equal(request_text.lasting(before, old), request_text.lasting(after, new))
+    if is_raw and is_same then
+      is_same = vim.deep_equal(vim.list_slice(before.lines, old.row + 1, old.subtree_end),
+        vim.list_slice(after.lines, new.row + 1, new.subtree_end))
+    end
+    if not is_same then refuse_fixed(old) end
+  end
+end
+
+local AT_FIXED = { op = true, at = true, revisions = true, state = true, note = true, text = true }
+
+function M.is_state_or_note(operation)
+  return (operation.op == "note" or operation.op == "set")
+    and vim.iter(pairs(operation)):all(function(name) return AT_FIXED[name] == true end)
+end
+
+local function check_fixed_jobs(outline, jobs, assigned)
+  for _, heading in pairs(fixed_headings(outline, assigned)) do
+    for _, job in ipairs(jobs) do
+      local row = job.heading and job.heading.row
+      if row and row >= heading.row and row < heading.subtree_end then
+        if not M.is_state_or_note(job.operation) then refuse_fixed(heading) end
+      end
+    end
+  end
+end
+
 local function check_ids(before, after)
   local old = address.ids(before)
   for id, places in pairs(address.ids(after)) do
@@ -879,6 +958,7 @@ function M.check_text(lines, place)
 end
 
 M.check_ids, M.check_file_limits, M.check_clocks, M.check_open_clocks = check_ids, check_file_limits, clock_lines, check_open_clocks
+M.check_fixed = check_fixed
 
 local function describe(state, job)
   local out = state.results[job.index] or {}
@@ -1056,6 +1136,7 @@ local function apply(outline, settings, request, context)
     if context.agent then
       check_protected(state, outline, old, new)
       check_plugin_lines(state, outline, old, new, context.assigned or {}, true)
+      check_fixed(outline, state.outline, context.assigned or {}, true)
     end
     context.changes = changes_of(state, outline)
     check_ids(outline, state.outline)
@@ -1064,8 +1145,13 @@ local function apply(outline, settings, request, context)
   local state, jobs = run(outline, settings, request.operations, context)
   if context.agent then
     local old, new = limits_of(outline), limits_of(state.outline)
+    note_repeated(state, outline, old, jobs)
     check_protected(state, outline, old, new, context.moves_limits)
-    if not context.bookkeeping then check_plugin_lines(state, outline, old, new, context.assigned or {}) end
+    if not context.bookkeeping then
+      check_plugin_lines(state, outline, old, new, context.assigned or {})
+      check_fixed_jobs(outline, jobs, context.assigned or {})
+      check_fixed(outline, state.outline, context.assigned or {})
+    end
   end
   check_ids(outline, state.outline)
   if context.agent and not context.moves_limits then check_new_steps(state) end

@@ -18,6 +18,7 @@ local DEFAULT_TIMEOUT = 60000
 local CHECK_EVERY = 100
 
 local waiting, queues, timer = {}, {}, nil
+local hold
 local run_transfer
 
 local function refusal(reason, message, more)
@@ -82,10 +83,8 @@ local function unsaved_message(resolved, plan, save_modified, is_for_agent)
 end
 
 local function context_of(request)
-  local assigned = {}
-  for _, record in ipairs(records.all()) do assigned[record.id] = record end
   return { agent = request.actor.kind == "agent", checked = request.origin ~= "buffer" and not request.bookkeeping, now = request.now,
-    bookkeeping = request.bookkeeping, assigned = assigned }
+    bookkeeping = request.bookkeeping, assigned = records.by_id() }
 end
 
 local function compute(job, old)
@@ -438,7 +437,16 @@ local function result_of(job)
   return ok and result or refusal("error", tostring(result))
 end
 
-local function run_and_finish(job) finish(job, result_of(job)) end
+local function files_of(job) return job.other and { job.resolved, job.other.resolved } or { job.resolved } end
+
+local function held_result(job)
+  for _, path in ipairs(files_of(job)) do
+    local reason = M.held(path)
+    if reason then return refusal("elsewhere", reason) end
+  end
+end
+
+local function run_and_finish(job) finish(job, held_result(job) or result_of(job)) end
 
 local function cancelled(job)
   if not job.request.cancelled then return nil end
@@ -454,8 +462,6 @@ local function expired(job)
     return refusal("timeout", job.resolved .. " was in use, so the edit was not made")
   end
 end
-
-local function files_of(job) return job.other and { job.resolved, job.other.resolved } or { job.resolved } end
 
 local function queue_name(path)
   local stat = vim.uv.fs_stat(path)
@@ -483,7 +489,7 @@ local function advance(current)
       queues[name].running = true
       if name ~= current then others[name] = true end
     end
-    local result = cancelled(job) or result_of(job)
+    local result = cancelled(job) or held_result(job) or result_of(job)
     for _, name in ipairs(job.queues) do queues[name].running = false end
     finish(job, result)
   end
@@ -585,6 +591,9 @@ function M.check(file, actor)
   if not fits then return nil, refusal(problem.reason, problem.message) end
   return true
 end
+
+function M.hold(check) hold = check end
+function M.held(path) return hold and hold(path) or nil end
 
 function M.preview(request)
   local resolved = paths.resolve(request.file)

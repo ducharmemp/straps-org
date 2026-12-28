@@ -25,7 +25,7 @@ M.KEYS = 150
 local WAITS = { unsaved = true, disk_changed = true, not_writable = true, timeout = true }
 local IN_SENTENCE = { ["budget used up"] = "used up its budget", stopped = "was stopped", ["taken back"] = "was taken back",
   ["opened again"] = "was opened again", dropped = "is dropped", ["no passed check is known"] = "has CHECK, and no passed check is known" }
-local CHANGED = "The headings changed since the question, so nothing was started yet"
+local CHANGED = "The headings or a check changed since the question, so nothing was started yet"
 
 local SHORT_CAUSES = { ["the check changed since your yes"] = "it changed", ["you took the heading back"] = "taken back",
   ["the run of the agent failed"] = "run failed", ["the run of the agent was stopped"] = "run stopped",
@@ -1344,6 +1344,7 @@ end
 function M.define(given)
   kit = given
   agents.set_plan({ on_start = on_start, on_run = on_run, keeps_state = keeps_state, added_text = added_text,
+    is_current = function(id, path) return current_at(id, path) ~= nil end,
     after_end = after_end, other_at_work = other_beside, refusal_of = refusal_of, is_checking = is_checking,
     for_assign = for_assign, refusal_to_assign = refusal_to_assign })
   kit.define("agent_plan", { "mp" }, "let agents work through the plan", M.start)

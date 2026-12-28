@@ -958,7 +958,7 @@ M.ELSEWHERE = { "next_state", "previous_state", "state", "priority_up", "priorit
   "deadline", "schedule", "property", "note", "archive",
   "clock_in", "clock_out", "clock_cancel", "effort", "refile", "store_link",
   "agent_assign", "agent_continue", "agent_stop", "agent_release", "agent_allow", "agent_deny", "agent_open",
-  "agents" }
+  "agents", "scheduled_task" }
 
 function M.run_for(session, name)
   return M.guard(M.by_name[name].run, { session = session })
@@ -975,7 +975,7 @@ function M.run_at(place, name, ...)
 end
 
 M.ANYWHERE = { "capture", "capture_last", "find", "find_tag", "store_link", "clock_go", "clock_again",
-  "clock_out", "clock_cancel", "agents" }
+  "clock_out", "clock_cancel", "agents", "scheduled_task" }
 
 function M.run_anywhere(name, ...)
   if vim.bo.filetype == "org" then return M.run(name, ...) end
@@ -984,7 +984,7 @@ function M.run_anywhere(name, ...)
 end
 
 local WITHOUT_HEADING = { capture = true, capture_last = true, find = true, find_tag = true, clock_go = true, clock_again = true,
-  go_reminded = true, agents = true, agenda = true, calendar = true }
+  go_reminded = true, agents = true, scheduled_task = true, agenda = true, calendar = true }
 local WHOLE_FILE = { export = true, run_stop = true }
 
 local ON_HEADING = { cut = true, copy = true, paste = true, insert_heading = true, insert_task = true, insert_child = true,

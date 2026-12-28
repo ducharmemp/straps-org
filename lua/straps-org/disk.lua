@@ -21,6 +21,11 @@ function M.read(path)
   return table.concat(parts)
 end
 
+function M.read_json(path)
+  local ok, value = pcall(vim.json.decode, M.read(path) or "", { luanil = { object = true, array = true } })
+  return ok and type(value) == "table" and value or nil
+end
+
 function M.decode(bytes)
   local format = { mark = bytes:sub(1, 3) == MARK and MARK or "", last_break = true, line_break = "\n" }
   local text = bytes:sub(#format.mark + 1)
@@ -67,6 +72,17 @@ function M.write(path, bytes, before, any_encoding, mode)
   local damaged = before ~= nil and M.read(path) ~= before
   local message = ("%s was not saved%s: %s"):format(path, damaged and " completely" or "", problem)
   return nil, { reason = "not_writable", message = message, damaged = damaged or nil }
+end
+
+function M.replace(path, bytes)
+  if not pcall(vim.fn.mkdir, vim.fs.dirname(path), "p", "0700") then return nil, vim.fs.dirname(path) .. " cannot be made" end
+  local beside = ("%s.%d.%s"):format(path, uv.os_getpid(), uv.hrtime())
+  local done, problem = M.write(beside, bytes, nil, true, 384)
+  if not done then return nil, problem.message end
+  done, problem = uv.fs_rename(beside, path)
+  if done then return true end
+  uv.fs_unlink(beside)
+  return nil, problem
 end
 
 return M

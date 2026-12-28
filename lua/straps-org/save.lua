@@ -166,6 +166,8 @@ local function reload(buf)
   vim.go.undoreload = limit
 end
 
+M.reload = reload
+
 function M.prepare(buf, save_modified)
   buf = number_of(buf)
   if type(buf) ~= "number" or not api.nvim_buf_is_loaded(buf) then return nil, refusal("not_writable", "the buffer is not loaded") end

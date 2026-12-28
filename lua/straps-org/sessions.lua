@@ -108,6 +108,36 @@ end
 
 function M.running(session) return connected and straps("loop").running(session) end
 
+function M.is_waiting(session) return is_session(session) and straps("attention").waiting(session) end
+
+function M.has_phone()
+  local ok, relay = pcall(straps, "relay")
+  return ok and relay.active() == true
+end
+
+function M.results(session)
+  if not is_session(session) then return {} end
+  local out = {}
+  for _, block in ipairs(straps("state").list_blocks(session)) do
+    local attributes = block.kind == "tool_result" and block.attrs
+    if attributes and attributes.id then
+      out[#out + 1] = { id = attributes.id, is_error = attributes.is_error == true,
+        text = api.nvim_buf_get_lines(session, block.first_lnum - 1, block.first_lnum, false)[1] or "" }
+    end
+  end
+  return out
+end
+
+function M.allow(session, tools)
+  local registry = straps("registry")
+  local before = registry.set_active_scope(session)
+  local ok, problem = pcall(function()
+    for _, word in ipairs(tools) do registry.grant(session, word:find(":", 1, true) and word or registry.tool_grant_key(word)) end
+  end)
+  registry.set_active_scope(before)
+  if not ok then error(problem, 0) end
+end
+
 function M.path(session)
   if not is_session(session) or vim.bo[session].buftype ~= "" then return nil end
   local name = api.nvim_buf_get_name(session)
@@ -157,6 +187,14 @@ function M.show(session)
   if not is_session(session) then return nil, "the session is closed" end
   straps("ui").show_session(session)
   return true
+end
+
+function M.open_file(path)
+  local open = vim.iter(M.list()):find(function(session) return M.path(session) == path end)
+  if open then return open end
+  if not path:find("%.straps$") or not vim.uv.fs_stat(path) or not straps("state").open_session_file then return nil end
+  local session = straps("state").open_session_file(path)
+  return is_session(session) and session or nil
 end
 
 function M.heading_id(session)
@@ -628,6 +666,22 @@ function M.failure(session)
       return reason and vim.trim(reason):match("^[^\n]+")
     end
   end
+end
+
+function M.missing_key(session)
+  local _, name = M.model(session)
+  local providers, registry = straps("provider"), straps("registry")
+  local slot = name and providers.provider_slot(name)
+  if not slot or not slot.key_required then return nil end
+  local functions = { "fn.provider", "fn.provider_" .. name, slot.key_fn, name == "anthropic" and "fn.anthropic_messages" or nil }
+  for _, each in ipairs(functions) do
+    if not registry.is_default(each) then return nil end
+  end
+  local url = providers.base_url(name, require("straps").config or {})
+  local ok, key = pcall(registry.call, slot.key_fn, { refresh = false, base_url = url })
+  if ok then return nil end
+  return ("the provider %s has no key or login that it can use (%s). A key that is only in the environment of a shell is not known to the "
+    .. "timer"):format(name, (tostring(key):gsub("^straps: ", ""):match("[^\n]*")))
 end
 
 function M.model(session)

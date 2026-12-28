@@ -249,14 +249,16 @@ end
 
 local function kill_group(run)
   if run.stopped_by == nil then run.stopped_by = "user" end
+  if run.remove_approval then run.remove_approval() end
   for _, stop in ipairs(run.stops) do pcall(stop) end
   vim.defer_fn(function() run.on_done(nil, "stopped") end, LONGEST_END)
 end
 
-local function resume(co, ...)
+local function resume(co, scope)
   local registry = package.loaded["straps.registry"]
   local before = registry.active_scope()
-  local ok, problem = coroutine.resume(co, ...)
+  if scope then registry.set_active_scope(scope) end
+  local ok, problem = coroutine.resume(co)
   registry.set_active_scope(before)
   return ok, problem
 end
@@ -274,13 +276,13 @@ local function start_with_straps(run, command, on_done)
   local slots = registry.subprocess_state()
   function ctx.await(start)
     forget()
-    local is_done, value, is_waiting, queued = false, nil, false, #slots.waiters
-    start(function(given)
+    local is_done, values, is_waiting, queued = false, { n = 0 }, false, #slots.waiters
+    start(function(...)
       if is_done then return end
-      is_done, value = true, given
+      is_done, values = true, vim.F.pack_len(...)
       if is_waiting then
         vim.schedule(function()
-          local ok, problem = resume(co)
+          local ok, problem = resume(co, run.scope)
           if not ok then on_done(nil, tostring(problem)) end
         end)
       end
@@ -293,15 +295,22 @@ local function start_with_straps(run, command, on_done)
       is_waiting = true
       coroutine.yield()
     end
-    return value
+    return vim.F.unpack_len(values)
   end
   co = coroutine.create(function()
     local ok, result = pcall(function()
       local before = registry.set_active_scope(run.scope)
       local key = registry.tool_grant_key("bash")
       registry.set_active_scope(before)
-      registry.grant(run.scope, key)
-      return pipeline.observe_command({ command = command, timeout_ms = run.timeout * 1000 }, ctx)
+      if not pipeline.observe_command_on_confirm then registry.grant(run.scope, key) end
+      local input = { command = command, timeout_ms = run.timeout * 1000 }
+      if run.is_approved then run.remove_approval = require("straps-org.classifier").approve_call(run.scope, input) end
+      return pipeline.observe_command(input, ctx, function(is_asking)
+        if not is_asking then return forget() end
+        if run.stopped_by ~= nil then error("stopped", 0) end
+        if not api.nvim_buf_is_loaded(run.scope) then error("its buffer was closed, so nothing was run", 0) end
+        registry.grant(run.scope, key)
+      end)
     end)
     forget()
     if not ok then return on_done(nil, (tostring(result):gsub("^observe_command: ", ""))) end
@@ -405,7 +414,7 @@ local function end_of(run, result, problem)
       if problem:find(each[1]) or problem:find(each[2]) then kind = each.kind end
     end
     local why = ("%s: %s"):format(item.label, run.stopped_by and "stopped. Its output is dropped" or problem)
-    local last = run.buf and of_buffer(last_outputs, run.buf) or last_outputs[run.path] or {}
+    local last = run.buf and api.nvim_buf_is_valid(run.buf) and of_buffer(last_outputs, run.buf) or last_outputs[run.path] or {}
     last_outputs[run.path] = vim.tbl_extend("force", last, { later = why })
     return { kind = kind, problem = problem, words = why, signal = kind == "signal" and problem:match("signal (%d+)") or nil }
   end
@@ -419,13 +428,14 @@ function M.start(item, scope, given)
   local ok, problem = uv.fs_mkdir(item.names.folder, 448)
   if not ok then return nil, "the private folder cannot be made, so nothing was run: " .. tostring(problem) end
   local run = { buf = item.buf, path = item.path, scope = scope, item = item, stops = {}, folder = item.names.folder,
-    timeout = item.timeout, on_begin = given.on_begin or function() end }
+    timeout = item.timeout, on_begin = given.on_begin or function() end, is_approved = given.is_approved == true }
   runs[run.path] = run
   given.on_ready(run)
   local is_settled = false
   function run.on_done(result, why)
     if is_settled then return end
     is_settled, runs[run.path] = true, nil
+    if run.remove_approval then run.remove_approval() end
     local ran, ended = xpcall(function()
       if run.close then run.close() end
       remove_folder(run)
@@ -606,6 +616,7 @@ local function launch(item, on_end, tell_user)
   end
   local run
   local started, problem = M.start(item, buf, {
+    is_approved = true,
     on_ready = function(given)
       run = given
       run.mark = api.nvim_buf_set_extmark(buf, NS, item.row, 0, {})

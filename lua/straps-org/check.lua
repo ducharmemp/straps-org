@@ -104,14 +104,16 @@ end
 function M.start(check, on_end)
   local scope, own = api.nvim_create_buf(false, true), nil
   local function drop_scope() drop_buffer(scope) end
-  local run, problem = runner().start(check.item, scope, { on_ready = function(given) own = given end, on_end = function(ended)
+  local function on_run_end(ended)
     vim.schedule(drop_scope)
     ended.seconds = own.begun and math.floor((vim.uv.hrtime() - own.begun) / 1e9 + 0.5) or 0
     if ended.kind == "exit" and not ended.out.has_begun then
       ended = { kind = "refused", problem = "the login profile ended before the block began" }
     end
     on_end(ended)
-  end })
+  end
+  local run, problem = runner().start(check.item, scope,
+    { is_approved = true, on_ready = function(given) own = given end, on_end = on_run_end })
   if run then return { run = run, drop_scope = drop_scope } end
   drop_scope()
   on_end({ kind = "refused", problem = problem })

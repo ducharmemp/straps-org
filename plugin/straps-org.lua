@@ -3,6 +3,8 @@ vim.api.nvim_create_user_command("Org", function(command)
   local actions = require("straps-org.actions")
   local function refuse(message) require("straps-org.messages").answer("Org: " .. message) end
   local agenda = require("straps-org.agenda")
+  local for_timer = command.fargs[1] == "schedule" and #command.fargs == 2 and require("straps-org.timer").commands[command.fargs[2]]
+  if for_timer then return for_timer() end
   local found = agenda.commands[command.fargs[1] or vim.bo.filetype ~= "org" and "menu"]
   if found then return found(command.args:match("^%S+%s+(.*%S)")) end
   if vim.bo.filetype ~= "org" then return actions.run_anywhere(command.fargs[1], command.args:match("^%S+%s+(.*%S)")) end
@@ -20,6 +22,7 @@ end, {
   desc = "Run an Org action",
   complete = function(lead, line)
     if line:find("^%S*Org%s+agenda%s") then return require("straps-org.agenda").complete(lead) end
+    if line:find("^%S*Org%s+schedule%s+%S*$") then return require("straps-org.timer").complete(lead) end
     if line:find("^%S*Org%s+%S+%s") then return {} end
     local names = vim.tbl_map(function(action) return action.name end, require("straps-org.actions").list)
     vim.list_extend(names, { "table", "tasks", "match", "search", "tutorial" })

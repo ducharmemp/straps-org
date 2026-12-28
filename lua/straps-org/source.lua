@@ -609,6 +609,7 @@ local function fill(buf, block)
     vim.cmd("stopinsert")
     M.cancel(buf)
   end, "close without writing")
+  require("straps-org.chord").wait_for_second(buf, { "n", "i" }, "<C-c>")
 end
 
 local function read_again(buf)

@@ -143,7 +143,8 @@ If you use agents, set `plugins.straps.enable = true` with the module of
 Straps too. `settings` is the table for setup(). Write a function in it with
 `lib.generators.mkLuaInline`. `exportPrograms` adds pandoc and a LaTeX with
 pdflatex to the path of Neovim. It is off by default, because LaTeX is a
-large download.
+large download. On Linux, the module also adds notify-send
+(|straps-org-notify-send|).
 
 ==============================================================================
 4. FIRST STEPS                                        *straps-org-first-steps*
@@ -488,6 +489,14 @@ remind.notify  default: false
         `tags`, `category`, `path` and `address`.
 
 ------------------------------------------------------------------------------
+Scheduled tasks~
+
+schedule.day_starts  default: "9:00"
+
+        From this time on, a task with `AUTOSTART` is due whose date has no
+        time (|straps-org-scheduled|).
+
+------------------------------------------------------------------------------
 Agents~
 
 agents.models  default: {}
@@ -552,6 +561,11 @@ These open a view from any buffer:
 :Org search [words]     Headings by their text (|straps-org-search|).
 :Org calendar           Choose a day and show it.
 :Org agents             All agents.
+:Org schedule on        Let the system look for scheduled tasks that are due,
+                        also while no Neovim is open (|straps-org-timer|).
+                        With off instead of on this ends, and with status you
+                        see the last check.
+                        With another value, `schedule` is the action above.
 
                                                          *straps-org-tutorial*
 :Org tutorial           A file with exercises: Org basics, tables and code,
@@ -604,6 +618,7 @@ Everywhere~
   <Leader>oc     write a new note or task
   <Leader>oc     write a note about the selection
   <Leader>of     find a heading
+  <Leader>omd    ask about the scheduled task that is due
   <Leader>oml    all agents
   <Leader>owj    go to the running clock
   <Leader>owl    start the clock on the last heading again
@@ -713,6 +728,7 @@ not remove it there.
   mn   agent_deny             deny what the agent asks
   mo   agent_open             open the session of the agent
   ml   agents                 all agents
+  md   scheduled_task         ask about the scheduled task that is due
   mp   agent_plan             let agents work through the plan
   mx   agent_plan_end         end the plan
 
@@ -722,7 +738,10 @@ In an Org file~
 The letters n, x and o are Normal, Visual and Operator-pending mode. Outside
 tables, and where the text says nothing about it, a key keeps its usual use.
 `.` repeats `t`, `T`, a change of a date, number or check box, and a cell
-edit.
+edit. If you pause longer than 'timeoutlen' after `c`, `cc` and `cw` still
+replace the cell, but not with a count, and `ciw` changes only the word. A
+global mapping of yours for `c` or `w` after an operator stays, and then the
+same key after such a pause does not replace the cell.
 
   <C-a>        n   change the date or number
   <C-a>        x   move the dates by days, or change the numbers
@@ -753,6 +772,7 @@ edit.
   ah           xo  the heading with its own text
   ar           xo  the heading with everything below it
   b            n   previous word or cell
+  c            o   after c, replace the cell
   cc           n   change, or replace the cell
   ciw          n   change, or replace the cell
   cw           n   change, or replace the cell
@@ -771,13 +791,17 @@ edit.
   o            n   new line, or new row below
   s            n   change, or replace the cell
   t            n   next state on a heading
+  w            o   after c, replace the cell
   w            n   next word or cell
   x            n   delete the character, or clear the cell
 
 ------------------------------------------------------------------------------
 In the agenda~
                                                       *straps-org-agenda-keys*
-Actions act on the heading here, or on all marked ones.
+Actions act on the heading here, or on all marked ones. After `v` the agenda
+waits for the second key, also longer than 'timeoutlen'. If the two keys are
+not in this list, they do their usual work in Neovim. If you mapped `v`
+yourself for all files, your mapping stays and the agenda does not wait.
 
   *            mark everything, or remove all marks
   +            raise the priority
@@ -793,6 +817,7 @@ Actions act on the heading here, or on all marked ones.
   R            show the time worked
   T            previous state
   X            drop the running clock
+  Y            copy the note that the run could not write
   [[           previous day
   <Leader>o    actions
   ]]           next day
@@ -805,12 +830,14 @@ Actions act on the heading here, or on all marked ones.
   r            read the files again
   t            next state
   u            remove the mark
+  v            wait for the second key
   va           show archived headings
   vd           one day
   vl           show finished work
   vm           one month
   vw           one week
   vy           one year
+  x            remove the result of an unattended run
 
 ------------------------------------------------------------------------------
 In other windows~
@@ -821,9 +848,15 @@ Cell of a table     `<CR>` or `<Esc>` keeps the text, `<Tab>` and `<S-Tab>` go
                     to the next and previous cell, `<C-c>` drops the change.
 Note                `<C-c><C-c>` or `:wq` keeps it, `<C-c><C-r>` keeps it
                     below another heading, `<C-c><C-k>` drops it.
+                    After `<C-c>` the window waits for the second key, also
+                    longer than 'timeoutlen'. If the two keys have no use
+                    there, Insert mode ends and the second key does its
+                    usual work. A global mapping of yours for `<C-c>` does
+                    not run in the window.
 Source block        `:w` writes it back, `<C-c><C-c>` or `<C-c>'` writes and
                     closes. `<C-c><C-k>` closes and drops the changes since
                     the last `:w`.
+                    `<C-c>` waits for the second key as in a note.
 Calendar            Arrows move by day and week, `<S-Left>` and `<S-Right>` by
                     month, `<S-Up>` and `<S-Down>` by year. Or type a date.
                     It replaces an old date, which is drawn as chosen. To
@@ -1739,7 +1772,20 @@ Limits of a run~
 - Quitting Neovim ends the block. If Neovim itself is killed (SIGKILL), the
   block runs on, and its private folder `straps-org-…` stays in the folder for
   temporary files.
-- With Straps, its guards can refuse a run or change its output.
+- With Straps, its guards can refuse a run or change its output. A guard can
+  also ask first: the block runs after your yes to its request. In the
+  default review mode, `:StrapsPermission` shows the request. With a Straps
+  that lacks `pipeline.observe_command_on_confirm`, Straps asks once more for
+  bash after a guard waited or asked.
+- With straps-classifier in auto mode, your yes to the block also answers an
+  objection of the classifier to this exact command, so no request follows.
+  The classifier still checks the command, and its model reads it unless a
+  rule or a code check of the classifier decides first: your yes also answers
+  the objection of such a check, for example to a command that runs text it
+  decodes. If the classifier refuses the command, the block does not run. It
+  still asks about a command that names a control of the editor or of the
+  classifier, such as `$NVIM`. A straps-classifier without `approve_call`
+  handles each objection as before.
 - The code with its variables and input can have 100,000 bytes.
 - With `:stdin`, python and js do not find modules beside the Org file, except
   with `:results value`.
@@ -1856,10 +1902,11 @@ Run this each minute, for example with cron: >
     * * * * * nvim --headless -c "lua require('straps-org.remind').cron()"
 <
 It loads your configuration, which must call setup(). It shows the reminders
-with notify-send or terminal-notifier, or prints them. `remind.active` does
-not matter here. cron often has a short `PATH` and no address of the desktop.
-If nothing appears, write the full path of nvim, and set
-`DBUS_SESSION_BUS_ADDRESS` in the crontab.
+with notify-send or terminal-notifier. It prints them if neither is there, or
+if the program ends with an error or does not end within 5 seconds.
+`remind.active` does not matter here. cron often has a short `PATH` and no
+address of the desktop. If nothing appears, write the full path of nvim, and
+set `DBUS_SESSION_BUS_ADDRESS` in the crontab.
 
 To check it, give a heading a date for the next minute and run the command by
 hand in that minute.
@@ -1936,7 +1983,7 @@ The heading shows its state, the time, the tokens and what the agent asks.
 If the cursor is on a property drawer whose `ID` or `AGENT` differs from that
 of the heading above, or on the planning line above or the logbook below such
 a drawer, as after you delete a heading line, these keys only show a message,
-except `<Leader>omo` and `<Leader>oml`.
+except `<Leader>omo`, `<Leader>oml` and `<Leader>omd`.
 
 At the end, the heading gets the requests and tokens in the properties of the
 option `usage_properties`, the clock line is closed, and a run that failed or
@@ -1944,7 +1991,8 @@ was stopped leaves a note. `≥` before a number means that at least so much was
 used.
 
 The heading stays with the agent until you set it to a done state or take it
-back. `AGENT` then becomes `AGENT_LAST`.
+back. `AGENT` then becomes `AGENT_LAST`. At a scheduled task this happens at
+the end of each run (|straps-org-scheduled|).
 
                                                             *straps-org-plans*
 Plans~
@@ -2003,8 +2051,9 @@ answer of the tool tells the agent which steps have none.
 
 At a heading that exists, only you change `DEPENDS`: the `org_*` tools and the
 file tools of Straps refuse it (|straps-org-agent-limits|). But an agent can
-delete a heading that has none of `TOOLS`, `MODEL`, `BUDGET`, `DEPENDS` and
-`CHECK`, and then add one with the same title and `ID` and with `DEPENDS`. In
+delete a heading that has none of `TOOLS`, `MODEL`, `BUDGET`, `DEPENDS`,
+`CHECK` and `AUTOSTART`, and then add one with the same title and `ID` and
+with `DEPENDS`. In
 the same way it can add the heading at a place where it no longer inherits
 `TOOLS`, `MODEL` or `BUDGET`. A heading with `AGENT` cannot be deleted. A
 change of a later step pauses the plan. So does a new heading with a state
@@ -2039,26 +2088,29 @@ title. A line in a drawer such as `:results:` gives none. `CHECK`, `DEPENDS`,
 heading.
 
 As for a single heading, `y` counts when all of the text was on the screen
-(|straps-org-question|). Before each start, the plan compares the later steps
+(|straps-org-question|). If a heading or a check changes between the question
+and your yes, also a check that waits or can run again, nothing starts and the
+question comes again. Before each start, the plan compares the later steps
 with what you saw: their text with the headings below, `TOOLS`, `MODEL`,
 `BUDGET`, `DEPENDS`, `CHECK` with its block, and their order. One thing may
 differ: a counter such as [1/2] in a heading or a list item, if it shows the
 number that straps-org counts there. The same characters in other text always
 count as text.
 
-A warning says that a step can run commands and a step that `DEPENDS` names
-can use the network, itself or with `exec`. A web page could hold harmful
-text, the first agent could write it below its heading, and the second agent
-could read it and run a harmful command. To avoid this, leave `net` and `exec`
-out of `TOOLS` of the first step, or `exec` out of `TOOLS` of the second.
+A warning says that a step can run commands or Lua code and a step that
+`DEPENDS` names can use the network, itself or with `exec` or `lua`. A web
+page could hold harmful text, the first agent could write it below its
+heading, and the second agent could read it and run a harmful command. To
+avoid this, leave `net`, `exec` and `lua` out of `TOOLS` of the first step, or
+`exec` and `lua` out of `TOOLS` of the second.
 
                                  *straps-org-plan-checks* *straps-org-CHECK*
 Checks~
 
 A passed check says only what its command tests. The plugin compares the block
 that you accepted, and not the files that the block calls. An agent with the
-kind `edit`, `delete` or `exec` can change or delete a Makefile, a test or a
-script, and the check then runs with what is left.
+kind `edit`, `delete`, `exec` or `lua` can change or delete a Makefile, a test
+or a script, and the check then runs with what is left.
 
 `CHECK` at a step names a source block of the file. When the agent has set its
 heading to DONE and its run has ended, the plan runs this block, and the next
@@ -2083,9 +2135,17 @@ The question of `<Leader>omp` shows the whole text that bash gets for each
 check. Your login profile runs first. Your yes allows this text at this step,
 each time the step is DONE. It runs without another question, with your
 rights, and `TOOLS` does not limit it. A question of Straps for a tool does
-not come either. The yes ends with the plan. When an agent gets a step, it is
-told which block runs, and that it must not change it. If you accept another
-check while the session of the step is open, that session is not told.
+not come either. A guard of Straps can still refuse the check or ask about
+it. Your yes also answers an objection of straps-classifier in auto mode to
+this exact text, with the same limits as for a block that you run
+(|straps-org-run-limits|): the classifier still checks the text, can still
+refuse it, and still asks about a text that names a control of the editor or
+of the classifier. With a Straps that lacks
+`pipeline.observe_command_on_confirm`, Straps asks once more for bash after a
+guard waited, or asked in the default review mode. The yes ends with the
+plan. When an agent gets a step, it is told which block runs, and that it must
+not change it. If you accept another check while the session of the step is
+open, that session is not told.
 
 - The block can stand anywhere in the file, and several steps can name it.
   Give it a heading of its own, as above: `<Leader>ovv` writes a result below
@@ -2105,8 +2165,8 @@ check while the session of the step is open, that session is not told.
   block, a folder that does not exist, `:file`, `:file-ext`, everything that
   stops a run (|straps-org-run-headers|), and `:results value` for python, js
   and perl. Add `:results output` there.
-- A warning comes if this step or an earlier one allows `edit`, `delete` or
-  `exec`, or has no `TOOLS`.
+- A warning comes if this step or an earlier one allows `edit`, `delete`,
+  `exec` or `lua`, or has no `TOOLS`.
 
 What counts as passed~
 
@@ -2355,9 +2415,483 @@ What a plan does not do~
   while a tool works counts as set by an agent. If an agent leaves a timer
   that writes DONE into the open buffer after its tool has ended, and you save
   the file, the plan takes this DONE for yours.
-- It cannot stop shell commands. An agent that may use `exec` can change the
-  file, and a command that reaches the socket of Neovim can answer for you.
-  Leave `exec` out of `TOOLS` (|straps-org-agent-limits|) to prevent this.
+- It cannot stop shell commands and Lua code. An agent that may use `exec` or
+  `lua` can change the file. Lua code, or a command that reaches the socket of
+  Neovim, can answer for you. Leave both out of `TOOLS`
+  (|straps-org-agent-limits|) to prevent this.
+
+                                 *straps-org-scheduled* *straps-org-AUTOSTART*
+Scheduled tasks~
+
+With `AUTOSTART`, Neovim asks you about a task when its `SCHEDULED` date
+comes. This does not hold for headings that are approved for unattended runs
+(|straps-org-unattended|). One yes starts the agent: >
+    * TODO Summarize the week
+    SCHEDULED: <2027-01-01 Fri 16:00 ++1w>
+    :PROPERTIES:
+    :TOOLS: read org_update
+    :BUDGET: 50000
+    :AUTOSTART: ask
+    :END:
+    Read the notes of this week in ~/org and write five lines.
+<
+  ask          Neovim asks, and starts the agent after your yes.
+  unattended   The timer of the system starts the agent without you, if you
+               approved this heading before (|straps-org-unattended|).
+               Without a valid approval, or without the timer, it is `ask`.
+
+`AUTOSTART` holds one word. With another word, with several words or without
+one, nothing starts, and the heading, the agenda and `:checkhealth` show a
+warning. The property counts only at its own heading, and only with an open
+state and an active `SCHEDULED` date. Without `AUTOSTART`, a date starts
+nothing.
+
+A task is due from the time in its date on. A date without a time counts from
+`schedule.day_starts`. With a repeater, only the latest date before now
+counts: after three missed weeks you get one question. A task is no longer due
+after your answer yes or no, after you set DONE, or after a start with
+`<Leader>oma`.
+
+An open Neovim looks once a minute, after its start and after you save an Org
+file. While it knows no heading with `AUTOSTART`, it reads files that other
+programs changed only every 10 minutes. A Neovim without a window does not
+look, and nothing happens while Straps is missing. While no Neovim is open,
+only the timer of the system can tell you (|straps-org-timer|). When a task is
+due, you get one message, and the heading and the agenda show "due, waits for
+your yes". The question does not open by itself.
+
+  <Leader>omd   Show the question of the task at the cursor, or of the one
+                that is due for the longest time. After these come tasks that
+                an agent still holds, and last the tasks that you put off with
+                `l`. The key works everywhere.
+  <Leader>oma   The same for the heading at the cursor.
+
+The question is the usual one (|straps-org-question|), with three answers:
+
+  y     Start the agent now.
+  n     Do not start. The task waits for its next date.
+  l     Ask again in an hour. `q` and `<Esc>` do the same.
+
+If you go to another window or open another question, the question closes
+without an answer, and the task goes on waiting.
+
+The answer is kept for all Neovims of this computer. A heading without an `ID`
+gets one with your answer. If several Neovims show the question, only one
+starts the agent. If the agent cannot start, for example because of a wrong
+word in `TOOLS` or an `ID` at two places, the question shows the reason and
+offers only `n` and `l`. The task stays due until you answer. At a heading
+that is approved for unattended runs, `w` withdraws the approval there, and
+`l` can be missing.
+
+If you undo your DONE with `u` and save, the task is due again. This also
+works after several DONEs, for the last 10 of them. If you type the old date
+back instead, remove `LAST_REPEAT` too, because the time in it counts as
+handled. If you change the date or its repeater after the undo, the time of
+the DONE counts again, and the task is due at its next date. `<Leader>oma`
+starts it before that. Give a task an `ID` if another heading in the same
+place has the same title: without it, DONE at one counts for both.
+
+A repeater in hours needs a time in the date. Without a time the task never
+starts, and the heading shows a warning.
+
+The agent reads that this is a scheduled task, that it writes its result into
+the log with `org_update`, and that it sets DONE. DONE moves the date to the
+next one.
+
+Each run has a new session. If the drawer LOGBOOK of the heading has notes and
+`TOOLS` allow `org_read`, the agent is told to read them first, with the date
+of the newest one.
+
+When the run ends, with or without DONE, the heading is taken back from the
+agent, so that the next date can come. After a run without DONE, the heading
+shows "ended without DONE" until you open the session with `<Leader>omo`. If
+an agent writes DONE as plain text, the date does not move. A message and the
+heading then say so: set the heading to TODO and then to DONE with the keys
+for states, and the date moves.
+
+The state for the end from `agents.states` is written only if the date did not
+move. Messages that you send later in this session write nothing more at the
+heading. `<Leader>oma` starts such a task again before its next date.
+
+`++1w` is the best repeater here. DONE then moves the date to the next one in
+the future. With `+1w`, DONE moves it by one week only. After missed weeks the
+date is still in the past, and the agenda shows it as late. The task does not
+start again for these weeks.
+
+If Neovim was closed during a run, the heading shows that its run stopped or
+did not end, and the same date does not start again. If the agent still holds
+the heading, `<Leader>omr` takes it back. The question for the next date comes
+after that. If the run works in another Neovim, the heading says so, and
+`<Leader>omo` names its process. During an unattended run, `<Leader>omo` says
+that the session can be opened after the run.
+
+Agents cannot write `AUTOSTART`. At a heading that has it, they also cannot
+change `SCHEDULED` and `DEADLINE`. The repeater still moves the date after
+DONE.
+
+                                                       *straps-org-unattended*
+Unattended runs~
+
+With `AUTOSTART` set to `unattended`, the agent starts on its date while
+nobody is there: >
+    * TODO Update the dependencies
+    SCHEDULED: <2027-01-01 Fri 03:00 ++1w>
+    :PROPERTIES:
+    :TOOLS: read edit exec
+    :MODEL: MODEL-ID
+    :BUDGET: 200000
+    :AUTOSTART: unattended
+    :END:
+    Do not push. Update the dependencies and run the tests.
+<
+If the computer was off or asleep at that time, the agent starts within about
+10 minutes after you are back, also while you work in Neovim.
+
+To set it up:
+
+1. Install straps-classifier and set it to auto mode. It checks the calls of
+   the agent and of its child sessions before they run, except `spawn`,
+   `spawn_wait` and `send_message`. `permission_review` of Straps must be
+   "deferred".
+2. Store the keys for the classifier and for the provider of `MODEL`, for
+   example with `:StrapsLogin`. The timer does not know a key that is only in
+   the environment of your shell. The help of straps-classifier says how to
+   store the key of its judge.
+3. Run `:Org schedule on` (|straps-org-timer|). If the timer is older than
+   this version, run it again: it now writes a file for the runs too.
+4. Save the Org file. Go with `:cd` to the folder in which the agent must
+   work. `:lcd` and `:tcd` do not count.
+5. Press `<Leader>oma` at the heading. The row "Directory" of the question
+   shows the folder. Read the question and press `a`.
+6. `:checkhealth straps-org` shows how many headings are approved, and whether
+   the classifier and the timer are ready. It does not check the key for
+   `MODEL`, and it does not notice a key that only your shell has. If a key is
+   missing, the run does not start, and "Ran without you" names the reason.
+
+The heading needs `TOOLS`, `MODEL` and `BUDGET`, also from a heading above.
+`TOOLS` must allow `edit` or `org_update`, because the agent writes its result
+as a note. A heading with `CHECK` or `DEPENDS` cannot be approved, and neither
+can one whose notes do not go into the drawer in `log_drawer`. DONE must not
+change the request, so two more cases are refused:
+
+- a date with a repeater whose weekday is not in English, such as "lun.",
+- a `SCHEDULED` without a repeater while the title or the text has a date with
+  one. DONE would remove this `SCHEDULED`.
+
+A task without any repeater can be approved. It runs once.
+
+The question at a heading that is not approved~
+
+  a     Approve it. From then on, it starts by itself on its dates. A task
+        that is due starts within 10 minutes if no other run works.
+  s     Start the agent now. This is a usual run: you answer its questions.
+  n     Do nothing. At a due task, this date does not start.
+  l     At a due task: ask again in an hour.
+
+`a` and `s` count only when the whole text was on the screen. At an approved
+heading, `w` withdraws the approval, `s` starts the agent now and `n` closes
+the question. If the heading cannot be approved, `a` is missing: the question
+of `ask` comes with the reason, and `y` starts the agent now. While the timer
+is off, approved headings count like `ask`.
+
+When the task is due, straps-org compares these with what you approved:
+
+- the text of the heading and all below it, and its limits,
+- whether its notes go into the drawer in `log_drawer`,
+- the file of the heading,
+- the instruction files for its folder, such as AGENTS.md, also new ones,
+- the file .straps.lua for its folder.
+
+If one is different, the approval ends, and no run starts. You are told once
+what changed, and from then on the heading asks you as with `ask`. If the old
+text comes back later, the approval stays ended.
+
+After a change, approve again before the date: go with `:cd` to the folder in
+which the agent must work, and press `<Leader>oma` and `a`. The run works in
+the folder that Neovim has at that moment. If the question still offers `w`,
+for example after a change of AGENTS.md, press `w` first, and then
+`<Leader>oma` and `a`. A change that you undo before the date changes nothing.
+An edit that you have not saved does not end an approval: while the file has
+unsaved changes, the heading waits, and no run starts.
+
+The state of the heading, its log and dates that its repeaters move do not
+count. The approval belongs to the `ID`: a heading with a new `ID` is not
+approved.
+
+The approval loads the file .straps.lua of the folder. If you did not trust
+this file yet, Straps asks you about it first.
+
+What the agent may do~
+
+The agent can use only what `TOOLS` allow, and these calls run without a
+question. Other tools are refused, also with a phone. A question comes only if
+the classifier objects to a call, if Straps or a tool asks, or if the agent
+asks you something. During the run, the agent cannot change its own heading
+and what is below it, except for the state and notes.
+
+If a phone is paired with straps-messenger, objections of the classifier and
+questions go there, and the run waits up to 2 hours for all answers together.
+Without a phone, or after this time, such calls are refused, and the agent
+goes on with what needs no answer.
+
+A run ends:
+
+- when the agent has finished,
+- after 60 minutes of work, without the time in which it waits for you or the
+  computer sleeps,
+- after a question was open for one minute that nobody can answer,
+- after 6 calls in a row, or 20 in all, that were refused or not answered,
+- when its `BUDGET` is used,
+- after `<Leader>oms` or `<Leader>omr` at the heading, in any Neovim of this
+  computer.
+
+If a limit or the `BUDGET` stopped the run, a note at the heading names it.
+Child sessions belong to the run and its limits, and so do messages that come
+while the agent or a child works.
+`:Org schedule off` lets a run finish. Only one run works at a time. The next
+task that is due starts with a later check.
+
+What you see afterwards~
+
+A notification of the desktop shows the result. The agenda and the list of
+agents begin with "Ran without you", with the result, the tokens, the refused
+calls and the questions without an answer:
+
+  <CR>  Go to the heading. The line is then gone from the list.
+  x     Remove the line.
+  Y     Copy a note that the run could not write.
+
+`<Leader>omo` at the heading opens the session. Messages that you send there
+write nothing more at the heading. If the computer or Neovim stopped during a
+run, the next check closes the clock line and takes the heading back. If the
+heading has another agent or another open clock line, if its `ID` is not found
+or is at two places, if its file has unsaved changes, or if the run had only
+begun, the check changes nothing and tells you. `<Leader>omr` then takes the
+heading back.
+
+If the Org file has unsaved changes in another Neovim, no run starts, and
+after an hour you are told. If this happens during a run, the run keeps the
+state and the note, and writes them when you have saved. It waits up to 5
+minutes after its end. After that, "Ran without you" shows the note and the
+state, and `Y` copies the note. An open Neovim reads Org files without changes
+of yours again once a minute, if 'autoread' is on, as it is by default.
+
+Limits of unattended runs~
+
+- The agent works in the folder itself, and not in a copy. Its changes are
+  there when you come back, also half finished ones.
+- The classifier can be wrong. It reads a command or Lua code before it runs,
+  and nothing checks what this code does after that. With `exec` or `lua`,
+  `TOOLS` and `BUDGET` are a rule for the agent and not a wall.
+- The classifier reads only the first 2000 bytes of the request. The request
+  begins with some sentences of straps-org, the title, the date and the
+  properties, so less than 2000 bytes are left for your text. The question
+  warns you if the text of the heading ends later. Write rules such as "do not
+  push" first.
+- If the phone is paired but cannot be reached, the run still waits for up to
+  2 hours. If you set `best_effort.objections` of straps-classifier to
+  "agent", objections do not go to the phone.
+- `spawn_wait` and `fanout` stop a child session after 10 minutes, also while
+  it waits for your answer. A child does not get what `TOOLS` allow without a
+  question.
+- The `BUDGET` is counted after each request, so the last one can cross it.
+- A line for cron starts no agents, and on a system without systemd and
+  launchd there are no unattended runs. The Mac was not tried.
+- You must be logged in, and the computer must be awake.
+- If you type into an Org file less than a minute after the run changed it,
+  Neovim may not have read the new text yet. Do not overwrite the file when
+  Neovim warns you.
+
+                                                            *straps-org-timer*
+Scheduled tasks while no Neovim is open~
+
+`:Org schedule on` lets the system start a check every 10 minutes. The check
+is a Neovim without a window. It loads your configuration, reads your Org
+files, and shows one notification of the desktop if a task is due. Then it
+ends. To answer, open Neovim: it shows its message, and `<Leader>omd` opens
+the question. If you approved a heading for unattended runs and it is due, the
+check starts a second Neovim without a window for it, and shows nothing
+(|straps-org-unattended|). If the heading changed, the check ends the approval
+and tells you. The check itself changes an Org file only to take
+back a heading whose unattended run was killed.
+
+  :Org schedule on       Show the files and the commands, and ask. Without a
+                         yes, nothing changes. Run it again after you moved
+                         Neovim, or changed `PATH` or a folder in `XDG_*`.
+  :Org schedule off      Turn the timer off and remove its files. An
+                         unattended run that works goes on to its end, and
+                         its file stays. Run this again after the run to
+                         remove the file.
+  :Org schedule status   Show whether the timer runs, when the last check was,
+                         what it found, and its errors. `:checkhealth
+                         straps-org` shows the same.
+
+Only files with the line "Written by straps-org" are changed or removed. Links
+and files that Nix manages stay as they are. If a command fails, a message
+shows its error and what is there now.
+
+Who tells you~
+
+- While a Neovim with straps-org is open and knows the heading, it tells you
+  in its own window, and the check shows no notification. If several are open,
+  each one shows its message. You do not see it if all of them are hidden.
+- While none is open, the check shows one notification for each date of a
+  task. If several tasks are due, one notification names them.
+- If you close Neovim before you answer, the next check tells you, unless a
+  check told you about this date before.
+- After the answer `l`, you are told once more when the hour is over.
+
+A Neovim counts as open for up to two and a half minutes after it stopped
+looking, for example because it was suspended. Time in which the computer
+sleeps does not count on Linux. On a Mac it counts, so after sleep a check can
+show a notification beside the message of an open Neovim.
+
+If a notification cannot be shown, the next check tries again. If the program
+that shows it does not end within 5 seconds, nobody knows whether you saw it.
+Then it is not sent again, and the status says so while the task is due.
+
+                                                      *straps-org-notify-send*
+Programs for notifications~
+
+On Linux, the check uses notify-send. It is optional: without it, the check
+uses busctl, which is part of systemd. If neither is there, it cannot tell you
+anything, and `:Org schedule on`, `:Org schedule status` and `:checkhealth
+straps-org` say so. The reminders command (|straps-org-cron|) uses only
+notify-send, and prints its text without it.
+
+To install notify-send, run as root:
+
+  Debian, Ubuntu   apt install libnotify-bin
+  Fedora           dnf install libnotify
+  Arch             pacman -S libnotify
+  openSUSE         zypper install libnotify-tools
+  Alpine           apk add libnotify
+
+On NixOS, add `pkgs.libnotify` to environment.systemPackages. The Nixvim
+modules of straps-org and straps-suite bring it already. If you use the
+overlay or the package with Home Manager, add this to programs.neovim: >nix
+    extraPackages = [ pkgs.libnotify ];
+<
+Another program must display the notifications. A desktop such as GNOME or KDE
+has one. With a small window manager, start one, for example dunst or mako.
+If busctl is there, `:Org schedule on` asks the session bus whether such a
+program runs or can be started, and warns if not. Without busctl, only the
+first notification shows this.
+
+On a Mac, the check uses terminal-notifier, or osascript, which is part of
+macOS.
+
+What the check can miss~
+
+- The check loads your configuration without a window. It opens an empty Org
+  buffer, so a plugin manager that loads straps-org for Org files loads it. If
+  setup() has not run after 5 seconds, `:Org schedule status` says so.
+- The files hold your `PATH` without folders of the Nix store, and
+  `NVIM_APPNAME`, the time zone in TZ and the `XDG_*_HOME` folders for
+  configuration, data and state, if they are set. If your configuration needs
+  other variables of your shell, the check does not see them.
+- A check that takes more than 60 seconds ends with an error. If your
+  configuration waits for a key, the system ends the check after 2 minutes,
+  and `:Org schedule status` says that it did not end.
+- Reminders (|straps-org-reminders|) do not belong to this timer.
+
+While the computer sleeps, no check runs, and the timer does not wake it.
+After it wakes, one check follows soon. Its task is due once, also if several
+of its dates passed.
+
+                                                      *straps-org-timer-linux*
+On Linux, the timer belongs to the systemd user manager. It has these files in
+`~/.config/systemd/user`, or below `XDG_CONFIG_HOME`:
+
+  straps-org.service   Runs one check.
+  straps-org.timer     Starts it every 10 minutes. systemd can start it up to
+                       one minute after the full 10 minutes.
+  straps-org-run.service
+                       Runs one approved task. A check starts it. systemd ends
+                       it after 190 minutes.
+
+`systemctl --user enable` also makes a link to the timer in the folder
+`timers.target.wants` beside them.
+
+The user manager runs while you are logged in. After you log out, no check
+runs until you log in again. `loginctl enable-linger` keeps the manager
+running without a login. Notifications still need a desktop.
+
+Without a systemd user manager, `:Org schedule on` writes nothing. It shows a
+line for cron and copies it with `c`. It also writes nothing and shows this
+line if systemd reads its units from a folder that this Neovim does not use,
+for example because only one of them has `XDG_CONFIG_HOME`.
+
+Add the line with `crontab -e`. To turn it off, remove the line there. With
+cron you only get notifications: no unattended run starts.
+`:Org schedule status` cannot see whether the line is there, and shows the
+last check. The line can hold the address of your desktop session in
+`DBUS_SESSION_BUS_ADDRESS`. Some systems give a new address at each login. If
+the status then shows errors of notify-send or busctl, run `:Org schedule on`
+again and replace the line.
+
+                                                        *straps-org-timer-mac*
+On a Mac, the timer belongs to launchd. A second file, straps-org-run.plist,
+is for unattended runs and has no time. A check starts it with `launchctl
+kickstart`. These steps follow the manual pages of macOS and were not tried on
+a Mac:
+
+1. Run `:Org schedule on`, read the text and press `y`. A message says that
+   the timer is on. macOS can show a notice about a new item in the
+   background.
+2. Run this in a terminal: >
+     launchctl print gui/$(id -u)/straps-org
+<  It prints a long text that begins with the name of the timer. If it says
+   that the service was not found, the timer is not on.
+3. Wait some seconds and run `:Org schedule status`. It shows "The timer is
+   on" and the time of the last check, without an error.
+4. Close all Neovims while a task is due, and wait 11 minutes. A notification
+   appears. If the status then says that one was shown and you saw none, allow
+   notifications for Script Editor or terminal-notifier in the system
+   settings.
+5. Run `:Org schedule off`. The command of step 2 now says that the service
+   was not found, and the files straps-org.plist and straps-org-run.plist in
+   `~/Library/LaunchAgents` are gone.
+
+macOS can keep programs in the background out of `~/Documents`, `~/Desktop`
+and iCloud folders. This was not tried by us. If your Org files are there and
+the status says that a file was not read, allow Neovim the access in the
+system settings under privacy, or move the files.
+
+                                                     *straps-org-timer-remove*
+To remove everything by hand on Linux: >
+    systemctl --user disable --now straps-org.timer
+    rm ~/.config/systemd/user/straps-org.service
+    rm ~/.config/systemd/user/straps-org.timer
+    systemctl --user is-active straps-org-run.service
+<
+If the last command prints "activating" or "active", an unattended run works.
+Wait until it prints "inactive" or "failed". Then: >
+    rm ~/.config/systemd/user/straps-org-run.service
+    systemctl --user daemon-reload
+    systemctl --user reset-failed straps-org.service
+<
+The last command ends with an error if no check had failed, which does no
+harm. If `XDG_CONFIG_HOME` is set, the files can be in the folder systemd/user
+below it instead of `~/.config`.
+
+Then `systemctl --user list-timers --all` no longer lists straps-org.timer. If
+`disable` fails, also remove the link timers.target.wants/straps-org.timer
+in the same folder.
+
+On a Mac: >
+    launchctl bootout gui/$(id -u)/straps-org
+    rm ~/Library/LaunchAgents/straps-org.plist
+    launchctl print gui/$(id -u)/straps-org-run
+<
+If the last command prints "state = running", an unattended run works. Wait
+until it does not print this. Then: >
+    launchctl bootout gui/$(id -u)/straps-org-run
+    rm ~/Library/LaunchAgents/straps-org-run.plist
+<
+What the checks and the runs noted is in `stdpath("state") .. "/straps-org"`,
+in the files timer.json, timer.began, run.json and run.began. You can delete
+them.
 
                                                   *straps-org-agents-restart*
 After Neovim closed~
@@ -2402,10 +2936,15 @@ again when you continue the heading.
 <
                                                        *straps-org-TOOLS*
 `TOOLS`   The kinds of tools that the agent may use, or names of tools. The
-          kinds are read, agent_tool, edit, delete, exec, net and spawn. `lua`
-          and `define` cannot be allowed here.
-          Tools that are allowed still ask as usual in Straps. The check
-          of a plan asks nothing (|straps-org-plan-checks|).
+          kinds are read, agent_tool, edit, delete, exec, net, spawn and lua.
+          `lua` works only while straps-classifier is in auto mode, because it
+          reads the code before it runs. `define` cannot be allowed here.
+          Tools that are allowed still ask as usual in Straps. Only in an
+          approved unattended run, they run without a question
+          (|straps-org-unattended|). The check
+          of a plan asks nothing, but a guard of Straps can ask about it.
+          Your yes to the plan answers an objection of straps-classifier
+          (|straps-org-plan-checks|).
                                                        *straps-org-MODEL*
 `MODEL`   A name from `agents.models`. The nearest one counts. A child session
           can use another one.
@@ -2414,27 +2953,31 @@ again when you continue the heading.
           `<Leader>omc` starts the count again. The agent stops after the
           answer that crosses it, so it can use somewhat more.
 
+`AUTOSTART` is protected like the limits (|straps-org-scheduled|).
+
 A heading above limits the headings below it too, and so does a line such as
 `#+PROPERTY: TOOLS read`. Of several `TOOLS` only what is in all of them is
 allowed, and the smallest `BUDGET` counts. A wrong word, or a setup file that
 cannot be read, stops the start, and a message names it.
 
-With `TOOLS` or `BUDGET`, tools of the kinds lua and define are refused, and
-the tools cannot change session files, with the gaps in |straps-org-limits|.
+With `TOOLS` or `BUDGET`, tools of the kind define are refused, and those of
+the kind lua too if straps-classifier is not in auto mode. The tools cannot
+change session files, with the gaps in |straps-org-limits|.
 
 The `org_*` tools refuse to change the limits, `AGENT` or a running clock.
 
 The tools of Straps with the kinds `edit` and `delete`, such as `edit_file`,
 `bulk_replace` and `undo_edit`, cannot change `TOOLS`, `MODEL`, `BUDGET`,
-`DEPENDS` and `CHECK` of a heading, and not the `#+SETUPFILE` lines or the
-`#+PROPERTY` lines for these names. The properties at the top of the file are
-protected too. This holds in every session, for the Org files in `files`, in
-`notebooks` and the files of headings that have an agent:
+`DEPENDS`, `CHECK` and `AUTOSTART` of a heading, and not the `#+SETUPFILE`
+lines or the `#+PROPERTY` lines for these names. The properties at the top of
+the file are protected too, and so are the dates `SCHEDULED` and `DEADLINE` of
+a heading with `AUTOSTART`. This holds in every session, for the Org files in
+`files`, in `notebooks` and the files of headings that have an agent:
 
-- A new heading can have `DEPENDS`, and none of the other four. An edit that
+- A new heading can have `DEPENDS`, and none of the other five. An edit that
   adds one with `DEPENDS` cannot also remove or rename a heading.
 - One edit cannot move a heading below or out of a heading that limits it. A
-  heading with one of the five cannot be deleted, and keeps its `ID`. The
+  heading with one of the six cannot be deleted, and keeps its `ID`. The
   steps in |straps-org-DEPENDS| for a heading without them still work.
 - A heading with `AGENT` cannot be deleted. The line `AGENT` itself is not
   protected against these tools.
@@ -2449,9 +2992,9 @@ protected too. This holds in every session, for the Org files in `files`, in
   If the plugin cannot tell who made a change, or the file on disk is another
   one than the buffer, the text stays as it is, and a message tells you to
   look at it. With `:filetype off` this is so for files that the tool opens.
-- A file with one of the five cannot be deleted, or moved out of these places
+- A file with one of the six cannot be deleted, or moved out of these places
   or into them. Within them it can move, if its limits stay the same. A
-  `#+SETUPFILE` line counts here only if the setup file sets one of the five.
+  `#+SETUPFILE` line counts here only if the setup file sets one of the six.
 - If an earlier tool of the same answer can still change the file, moving or
   deleting it is refused, and the agent is told to call the tool again. If a
   language server changes the file during such a tool, the plugin finds that
@@ -2462,12 +3005,13 @@ own edits, your undo and your formatter are not limited, and neither are the
 `org_*` tools by these rules. A change that a language server sends while its
 command runs counts as yours, and is not checked.
 
-These limits are not a sandbox. If `exec` is allowed, a shell command can
-read and change files, use the network and start programs. A command that
-reaches the socket of Neovim can also change the limits, and so can a tool of
-the kind `lua`, such as `eval_lua`. The question warns about `exec`. A file
-that `#+SETUPFILE` names is protected only if it is itself one of the Org
-files above.
+These limits are not a sandbox. If `exec` or `lua` is allowed, a command or
+Lua code can read and change files, use the network and start programs. It can
+also change the limits: a command through the socket of Neovim, and Lua code
+at once. straps-classifier reads the code before it runs, and nothing checks
+what the code does later. The question warns about both. A file that
+`#+SETUPFILE` names is protected only if it is itself one of the Org files
+above.
 
 ==============================================================================
 22. TOOLS FOR AGENTS                                        *straps-org-tools*
@@ -2535,19 +3079,37 @@ file that is not UTF-8, unless a buffer without unsaved changes shows it.
                                                           *straps-org-notices*
 When you save a notebook, or an agent changes it with an `org_*` tool, the
 other subscribed sessions get a notice with the changes, and an idle session
-starts a run (|straps-collab-hooks|). A session that read your unsaved text
-also gets a notice when you discard this text. If another program changes the
-file, the change comes with the next notice.
+starts a run. A session that read your unsaved text also gets a notice when
+you discard this text. If another program changes the file, the change comes
+with the next notice.
 
-No run starts if you stopped the session or if it holds unsent text. Notices
-start or reach a run at most 5 times until you write to the session. Later
-ones are added to the session when it is idle, and start nothing.
+Each notice starts with "[straps]". It lists the changed headings with their
+authors and then gives the diff of each change. The notice tells the agent to
+treat both as data and to call `org_read` for the whole text. The session's
+own changes are not in it. When the diffs together pass 20000 bytes, the
+notice gives their byte count in place of the diffs. A save without changes
+sends no notice. When a save starts runs, one message names the sessions.
+
+No run starts if you stopped the session, if it holds unsent text, if its
+token budget is used up, or if it worked on an Org heading whose limits this
+Neovim does not know. Notices start or reach a run at most 5 times until you
+write to the session. straps-org adds later ones to the session when it is
+idle, and they start nothing.
 
 To end the notices, ask the agent to call `org_unsubscribe`, or delete the
 buffer of the session. They end too when you quit Neovim, and when Neovim
-gives the notebook a name outside `notebooks` and the old file is gone. If the
-file is deleted, or another program moves it out of `notebooks`, they stop
-until a file has this name again.
+gives the notebook a name outside `notebooks` and the old file is gone. If
+you or another program delete the file or move it out of `notebooks`, they
+stop until a file has this name again. The notices follow a notebook that
+gets a new name inside `notebooks`.
+
+                                                        *hook.collab_on_write*
+straps-org defines no hook with the name `hook.collab_on_write`. If you
+define one, straps-org calls it before it sends each notice. The hook
+receives `{buf, file, match, diff, text}` and returns the notice text. An
+empty text sends nothing, and nil keeps the usual text. If the hook raises
+an error, straps-org shows "straps-org: hook.collab_on_write failed:" with
+the error and sends no notice for that notebook.
 
 The commands |:StrapsCollab| and |:StrapsCollabOpen|, the template and tools
 for goals, and the text about goals for agents belong to straps-exoskeleton
@@ -2720,6 +3282,14 @@ store something:
   (|straps-org-notices|).
 - A source block that you run can do everything that you can do, and use the
   network (|straps-org-run|).
+- With Straps and straps-classifier, the command of a source block that you
+  run, and of a check that a plan runs, goes to the providers of the judges
+  of straps-classifier before it runs, unless a rule or a code check of the
+  classifier decides first. The command holds the code of the block with its
+  variables. The request also holds the working folder, facts about the
+  files that the command names, sentences of the instruction files for
+  agents (such as `AGENTS.md`) that limit an action, and the classifier's
+  settings `operator_scope` and `environment`.
 - A link to the web opens in your browser, and a `mailto:` link in your mail
   program. A `doi:` link opens https://doi.org.
 - An HTML export with `export.math` or `export.style` loads these addresses
@@ -2728,16 +3298,37 @@ store something:
 Assignments, limits and answers to questions are kept in memory. The paths of
 the files that you trust for a PDF (|straps-org-pdf|) are kept in
 `stdpath("state") .. "/straps-org/trusted.json"`, and the copy of the tutorial
-(|straps-org-tutorial|) is in the folder `tutorial` beside it. straps-org
-keeps everything else in your Org files.
+(|straps-org-tutorial|) is in the folder `tutorial` beside it. The folder
+`schedule` there has one small file for each heading with `AUTOSTART` that you
+answered, gave to an agent or set to DONE. It holds the title, the file, your
+last answer, the dates of your last DONEs, how the last run ended and the path
+of its session. Other files there note each start and each notification of the
+timer (|straps-org-timer|), and the results of unattended runs until you
+remove them from the agenda. Beside this folder, timer.json and timer.began
+hold the time, the numbers and the errors of the last check, and run.json and
+run.began those of the last unattended run. The file approved.json holds, for
+each heading that you approved, hashes of what you approved, its title, its
+file and its folder. Straps asks before an agent can touch this file or the
+folder `schedule`. The folder `open` has one small file for each open Neovim
+that knows a heading with `AUTOSTART` or has unsaved Org files, with its
+process ID, the start time of the process, the address of its server and the
+paths of these files. straps-org keeps everything else in your Org files.
+
+During an unattended run, the calls of the agent go to the providers of the
+judges of straps-classifier. The question for the approval names them and what
+they get.
+
+`:Org schedule on` writes files for systemd or launchd after your yes. They
+hold your `PATH` and some folders, and no keys for providers.
 
 ==============================================================================
 28. HEALTH CHECK                                           *straps-org-health*
 
 `:checkhealth straps-org` checks the version of Neovim, whether setup() ran,
 orgmode.nvim, three tree-sitter parsers, the paths in your options, pandoc and
-pdflatex, programs for reminders, and the setup and functions of Straps. It
-changes nothing and makes no files.
+pdflatex, programs for reminders, the headings with `AUTOSTART`, the timer
+for them, and the setup and functions of Straps. It changes nothing and makes
+no files.
 
 ==============================================================================
 29. KNOWN LIMITS                                           *straps-org-limits*

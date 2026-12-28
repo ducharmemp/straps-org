@@ -15,6 +15,7 @@ vim.notify = function(message, level)
   table.insert(_G.notices, message)
   if shows_messages then show(message, level) end
 end
+require("straps-org.schedule").FIRST = 3600000
 local messages = require("straps-org.messages")
 _G.real_messages = vim.tbl_extend("force", {}, messages)
 if not shows_messages then

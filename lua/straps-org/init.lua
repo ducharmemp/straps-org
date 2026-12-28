@@ -5,7 +5,7 @@ local ANYWHERE = {
   F = { "find_tag", "find a tag" }, Y = { "store_link", "keep a link to this place" }, wj = { "clock_go", "go to the running clock" },
   ml = { "agents", "all agents" }, wl = { "clock_again", "start the clock on the last heading again" },
   wo = { "clock_out", "stop the clock" }, wq = { "clock_cancel", "drop the running clock" },
-  wr = { "go_reminded", "go to the heading of the last reminder" },
+  wr = { "go_reminded", "go to the heading of the last reminder" }, md = { "scheduled_task", "ask about the scheduled task that is due" },
 }
 
 local OTHER = "straps-org: orgmode.nvim is loaded too, and both plugins act on Org files. Remove orgmode.nvim, then restart Neovim."
@@ -66,6 +66,7 @@ local function set_up(opts)
   require("straps-org.look").setup()
   require("straps-org.save").setup()
   set_up_reminders()
+  require("straps-org.schedule").setup()
   local sessions = require("straps-org.sessions")
   local has_straps = sessions.setup()
   came_first = came_first or not pcall(require, "straps.registry")
@@ -87,6 +88,7 @@ function M.setup(opts)
 end
 
 function M.is_ready() return is_ready end
+function M.refused() return refusal end
 
 local function refused_setup() return "require('straps-org').setup() failed: " .. refusal end
 

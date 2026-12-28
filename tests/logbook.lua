@@ -508,3 +508,30 @@ T.test("an open clock line is known and closed by its start", function()
   T.eq("running_clock", select(2, logbook.clock_in(outline, outline.settings, outline.headings[1], at(9, 30))).reason)
   T.eq(2 + 1, #vim.tbl_filter(function(line) return line:find("%]$") ~= nil end, (logbook.clock_in(outline, outline.settings, outline.headings[1], at(9, 30), true))))
 end)
+
+T.test("the newest note is the topmost entry with text below its first line", function()
+  local function newest(entries, name)
+    local lines = vim.split("* A\n:LOGBOOK:\n" .. entries .. "\n:END:\nafter", "\n")
+    local outline = parse.outline(lines, config.for_lines(lines))
+    local found = logbook.newest_note(outline, outline.headings[1], name or "LOGBOOK")
+    return found and { found.row, found.date or "no date" }
+  end
+  local note = "- Note taken on [2026-01-05 Mon 03:12] \\\\\n  text"
+  local clocks = "CLOCK: [2026-01-05 Mon 09:00]\nCLOCK: [2026-01-05 Mon 08:00]--[2026-01-05 Mon 08:30] =>  0:30\n"
+  local state = '- State "DONE"       from "TODO"       [2026-01-06 Tue 03:00]'
+  T.eq({ 2, "[2026-01-05 Mon 03:12]" }, newest(note))
+  T.eq({ 4, "[2026-01-05 Mon 03:12]" }, newest(clocks .. note))
+  T.eq({ 3, "[2026-01-05 Mon 03:12]" }, newest(state .. "\n" .. note))
+  T.eq({ 4, "[2026-01-05 Mon 03:12]" }, newest(state .. "\n\n" .. note))
+  T.eq({ 2, "[2026-01-06 Tue 03:00]" }, newest(state .. " \\\\\n  result\n" .. note))
+  T.eq({ 2, "[2026-01-07 Wed 03:00]" }, newest("- Note taken on [2026-01-07 Wed 03:00] \\\\\n  new\n" .. note))
+  T.eq({ 2, "[2026-01-05 Mon 04:00]" }, newest('- Rescheduled from "[2026-01-04 Sun 03:00]" on [2026-01-05 Mon 04:00] \\\\\n  why'))
+  for _, header in ipairs({ "Refiled on ", "CLOSING NOTE ", 'New deadline from "[2026-01-04 Sun]" on ',
+    'Removed deadline, was "[2026-01-04 Sun]" on ', 'Not scheduled, was "[2026-01-04 Sun]" on ' }) do
+    T.eq({ header, { 2, "[2026-01-05 Mon 04:00]" } }, { header, newest("- " .. header .. "[2026-01-05 Mon 04:00] \\\\\n  why") })
+  end
+  T.eq({ 3, "no date" }, newest("CLOCK: [2026-01-05 Mon 09:00]\n- measured since [2026-01-01 Thu 09:00]\n  and more"))
+  T.eq({ 2, "no date" }, newest("- Note taken on Monday \\\\\n  text"))
+  T.eq({}, { newest(clocks .. state), newest("- one line"), newest(note, "OTHER") })
+  T.eq({ 2, "[2026-01-05 Mon 03:12]" }, newest(note, "logbook"))
+end)

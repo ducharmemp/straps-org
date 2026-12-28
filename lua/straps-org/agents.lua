@@ -1,8 +1,10 @@
 local address = require("straps-org.address")
+local approval = require("straps-org.approval")
+local approval_question = require("straps-org.approval_question")
 local calendar = require("straps-org.calendar")
-local change = require("straps-org.change")
 local chars = require("straps-org.chars")
 local cinch = require("straps-org.cinch")
+local classifier = require("straps-org.classifier")
 local clock = require("straps-org.clock")
 local config = require("straps-org.config")
 local date = require("straps-org.date")
@@ -16,8 +18,9 @@ local messages = require("straps-org.messages")
 local parse = require("straps-org.parse")
 local paths = require("straps-org.paths")
 local records = require("straps-org.records")
+local request_text = require("straps-org.request")
+local schedule = require("straps-org.schedule")
 local sessions = require("straps-org.sessions")
-local structure = require("straps-org.structure")
 local when = require("straps-org.when")
 
 local M = {}
@@ -25,7 +28,8 @@ local api, fn = vim.api, vim.fn
 
 local NS = api.nvim_create_namespace("straps-org-agents")
 local LETTERS = "abcdefghijklmnopqrstuvwxyz0123456789"
-local LATER = { timeout = true, disk_changed = true, not_writable = true, unsaved = true, denied = true, missing = true, cancelled = true }
+local LATER = { timeout = true, disk_changed = true, not_writable = true, unsaved = true, denied = true, missing = true, cancelled = true,
+  elsewhere = true }
 local MOVES = 3
 local READINGS = 3
 local LOOK_AFTER = 300
@@ -40,6 +44,7 @@ local PHASE_WORDS = { finished = "done", failed = "failed", stopped = "stopped",
 
 M.QUIET = 400
 M.STANDS = 200
+M.WAKE = 100
 
 local kit, question, plan
 local works, chosen, asking, is_seen = {}, {}, {}, nil
@@ -377,6 +382,7 @@ local function open_question(rows, options)
     return ""
   end, listener)
   local function map(key, run) vim.keymap.set("n", key, run, { buffer = buf, nowait = true }) end
+  map("y", "<Nop>")
   for _, each in ipairs(options.keys) do
     map(each[1], function()
       if not self.ready then return end
@@ -386,7 +392,7 @@ local function open_question(rows, options)
       self.finish(each[1])
     end)
   end
-  for _, key in ipairs({ "q", "<Esc>", "<C-c>" }) do map(key, function() if self.ready then self.finish(nil) end end) end
+  for _, key in ipairs({ "q", "<Esc>", "<C-c>" }) do map(key, function() if self.ready then self.finish("closed") end end) end
   api.nvim_create_autocmd("WinScrolled", { group = self.group, callback = function() note_shown() end })
   api.nvim_create_autocmd({ "WinLeave", "BufWipeout" }, { group = self.group, buffer = buf, callback = function()
     vim.schedule(function() self.finish(nil) end)
@@ -417,11 +423,15 @@ local function limit_rows(view)
   local model, provider = sessions.model(view.session)
   local text = model and ("%s (%s)"):format(held.model or model, provider) or held.model or "none. " .. tostring(provider)
   rows[#rows + 1] = fact("Model", text)
-  local all = held.budget and "all except lua and define" or "all that Straps permits"
+  local has_lua = limits.includes(held, "lua") and (held.tools ~= nil or classifier.missing() == nil)
+  local all = not held.budget and "all that Straps permits" or has_lua and "all except define" or "all except lua and define"
   rows[#rows + 1] = fact("Tools", held.tools and listed(held.tools) or all)
   rows[#rows + 1] = fact("Budget", held.budget and ("%d tokens from now on, with all child sessions"):format(held.budget) or "none")
-  if (held.tools or held.budget) and limits.includes(held, "exec") then
-    rows[#rows + 1] = warning("exec is allowed. A shell command can read and change files, use the network and start other programs, "
+  local has_exec = limits.includes(held, "exec")
+  if (held.tools or held.budget) and (has_exec or has_lua) then
+    local front = has_exec and has_lua and "exec and lua are allowed. Shell commands and Lua code"
+      or has_exec and "exec is allowed. A shell command" or "lua is allowed. Lua code"
+    rows[#rows + 1] = warning(front .. " can read and change files, use the network and start other programs, "
       .. "and these limits do not hold for them")
   end
   if held.model and limits.includes(held, "spawn") then rows[#rows + 1] = warning("Child sessions can use another model") end
@@ -449,7 +459,22 @@ local function rows_of(view)
     fact("Directory", view.directory),
   }
   if view.target.is_step then rows = {} end
+  if view.scheduled then
+    if view.way == "assign" then
+      rows[#rows + 1] = fact("Scheduled", schedule.fact_text(view.scheduled))
+    elseif view.scheduled.is_due then
+      rows[#rows + 1] = warning(("The task is %s. Yes counts for this date too, so it does not ask again"):format(
+        schedule.fact_text(view.scheduled)))
+    end
+    rows[#rows + 1] = fact("End", "the agent is taken back, with or without DONE, so that the next date can come")
+    if view.limits.tools and not view.limits.tools.edit and not view.limits.tools.org_update then
+      rows[#rows + 1] = warning("TOOLS has no org_update, so the agent cannot write its result or set DONE")
+    end
+  elseif view.schedule_problem then
+    rows[#rows + 1] = warning(view.schedule_problem .. ". No date starts this heading")
+  end
   vim.list_extend(rows, limit_rows(view))
+  if view.is_unattended then vim.list_extend(rows, approval_question.rows(view, fact, warning)) end
   if view.new_budget then
     rows[#rows + 1] = warning(("The budget of %d tokens was used up. With yes, the heading gets a new full budget"):format(view.new_budget))
   end
@@ -595,12 +620,16 @@ local function refusal(view, target, facts)
   end
   if view.has_clock then return "stop the clock first" end
   if #view.limits.problems > 0 then return "the limits cannot be used. " .. table.concat(view.limits.problems, ". ") end
+  local lua_problem = limits.lua_problem(view.limits)
+  if lua_problem then return lua_problem end
   if (view.limits.tools or view.limits.budget) and not sessions.set_guard() then
     return "this heading has limits, but Straps started before the guard for them was there. Load straps-org before the first session"
   end
   if view.session and sessions.running(view.session) then return "the session of this heading runs" end
   local held = target.way == "assign" and not target.is_step and plan and plan.refusal_to_assign(view.id, view.path)
   if held then return held end
+  local unclear = target.way == "assign" and view.scheduled and schedule.refusal(view.scheduled)
+  if unclear then return unclear end
   local other = not target.is_step and plan and plan.other_at_work(view.id, view.path)
   if other then
     return ('the session of "%s" is working, and a plan runs one step at a time. Wait for its end, or stop it there'):format(other)
@@ -614,40 +643,6 @@ local function refusal(view, target, facts)
   if table.concat(view.message):find("\n", 1, true) then return "the heading has a NUL character, which cannot be shown" end
   local twice = address.told_twice(outline, view.id)
   if twice then return "the ID of this heading is in this file twice, " .. twice end
-end
-
-local function plugin_rows(section)
-  local out, kept = vim.deepcopy((structure.bookkeeping(section))), 0
-  local log_drawer = config.options().log_drawer:upper()
-  local function visit(nodes)
-    for _, node in ipairs(nodes or {}) do
-      if node.type == "drawer" and node.name:upper() == log_drawer then
-        for row = node.row, node.end_row - 1 do out[row] = true end
-      end
-      visit(node.children)
-    end
-  end
-  visit(section.elements)
-  for _, each in ipairs(section.properties) do
-    if change.is_bookkeeping(each.name) or change.is_assignment(each.name) then out[each.row] = true else kept = kept + 1 end
-  end
-  if #section.properties > 0 and kept == 0 then
-    for row = section.properties_row, section.properties_end - 1 do out[row] = true end
-  end
-  return out
-end
-
-local function text_for_agent(outline, heading)
-  local out, rows, position = {}, {}, heading.index
-  while outline.headings[position] and outline.headings[position].row < heading.subtree_end do
-    local each = outline.headings[position]
-    local left_out = plugin_rows(parse.section(outline, each))
-    for row = each.row, each.section_end - 1 do
-      if not left_out[row] then out[#out + 1], rows[#rows + 1] = outline.lines[row + 1], row + 1 end
-    end
-    position = position + 1
-  end
-  return out, rows
 end
 
 local function used_budget(work)
@@ -669,12 +664,24 @@ local function inspect(target)
     directory = fn.getcwd(-1, -1), protected = facts.protected, done = heading.done, session = target.session }
   view.adrift = target.way ~= "assign" and not record_at(outline, heading, entry.path) and property(outline, heading, "AGENT") ~= nil
   view.project = facts.project
+  if not target.is_step and not (plan and plan.is_current(view.id, view.path)) then
+    view.scheduled, view.schedule_problem = schedule.of(outline, heading, view.path, view.id)
+  end
   view.message = { ("Work on this heading of the Org file %s. Its ID is %s."):format(view.path, view.id), "" }
+  local starts_schedule = view.scheduled ~= nil and view.way == "assign"
+  if starts_schedule then
+    local more = view.scheduled.mode == "unattended" and " " .. schedule.REQUEST_UNATTENDED or ""
+    vim.list_extend(view.message, { schedule.REQUEST .. more, "" })
+  end
   local added = target.added
   if type(added) == "function" then added, view.warnings, view.check_rows = added(view) end
   if added then vim.list_extend(view.message, vim.list_extend(vim.list_slice(added), { "" })) end
-  view.text = text_for_agent(outline, heading)
+  view.text = request_text.text(outline, heading)
   vim.list_extend(view.message, view.text)
+  view.judged_bytes = #table.concat(view.message, "\n")
+  if starts_schedule then vim.list_extend(view.message, request_text.notes(view)) end
+  view.is_unattended = starts_schedule and view.scheduled.mode == "unattended" and not target.is_alone
+  if view.is_unattended and not view.scheduled.is_approved then view.approval_problem = approval.refusal(view) end
   local known = record_at(outline, heading, entry.path)
   view.new_budget = known and used_budget(works[known.session])
   local own, foreign = {}, logbook.open_clocks(outline, parse.section(outline, heading))
@@ -699,6 +706,8 @@ end
 
 local function is_open(work) return records.of_session(work.session) == work.record end
 
+local function is_alone(work) return work.scheduled ~= nil and work.scheduled.is_alone == true end
+
 local function used(work)
   local usage = work.record.usage
   return ("%d requests, %d tokens in and %d out"):format(usage.requests, usage.input, usage.output)
@@ -717,7 +726,18 @@ local function push(work, step)
   advance(work)
 end
 
+local function judge(work)
+  local phase = work.ending
+  if not phase then return end
+  work.ending = nil
+  local entry = index.fresh(work.record.file)
+  local found = entry and address.ids(entry.outline)[work.record.id] or {}
+  local heading = #found == 1 and found[1] or nil
+  schedule.ended(work.scheduled, phase, entry and entry.outline, heading, work.was_done, work.was_repeated)
+end
+
 local function close(work)
+  judge(work)
   records.close(work.session)
   if work.attached then paths.detach(work.session, work.attached) end
   work.attached = nil
@@ -886,6 +906,13 @@ local function name_open_lines(work, step)
   end
 end
 
+local function kept_operations(work, operations, path)
+  local outline = outline_of(path)
+  local heading = outline and (address.ids(outline)[work.record.id] or {})[1]
+  local revisions = heading and address.revisions(outline, heading) or nil
+  return vim.tbl_map(function(each) return vim.tbl_extend("force", each, { revisions = revisions }) end, operations)
+end
+
 local function drop_next(step, reason)
   step.reasons = step.reasons or {}
   if not vim.tbl_contains(step.reasons, reason) then table.insert(step.reasons, reason) end
@@ -909,6 +936,7 @@ local function keeps_state(heading, id, path) return plan ~= nil and heading.don
 
 local function state_step(work, step, outline, heading)
   if keeps_state(heading, work.record.id, work.record.file) then return nil end
+  if work.scheduled and not step.starts and schedule.has_moved(work.scheduled, outline, heading, work.was_repeated) then return nil end
   local word
   if step.waits ~= nil then
     word = word_for(outline, step.waits and "waiting" or "running")
@@ -1040,6 +1068,10 @@ local function handle(work, step, result)
     done_with(work, step, result)
   elseif step.wrong then
     lost(work, step, step.wrong)
+  elseif step.operations and not LATER[result.reason] then
+    table.insert(work.unwritten, step.operations)
+    tell(work, "the kept note and state could not be written: " .. (result.message or result.reason))
+    done_with(work, step, { ok = false })
   elseif result.reason == "stopped" then
     step.moves = (step.moves or 0) + 1
     if step.moves > MOVES then wait_for_heading(work, step) end
@@ -1050,7 +1082,9 @@ local function handle(work, step, result)
   else
     work.blocked = true
     step.without, step.choices, step.reasons = nil, nil, nil
-    tell(work, ("the result is not written yet: %s. It is tried again after a save"):format(result.message or result.reason))
+    if not is_alone(work) then
+      tell(work, ("the result is not written yet: %s. It is tried again after a save"):format(result.message or result.reason))
+    end
   end
   advance(work)
 end
@@ -1081,8 +1115,9 @@ function advance(work)
     end
     step.file, step.missed = path, nil
     if path ~= work.record.file and is_open(work) then records.change(work.session, { file = path }) end
-    edit.apply({ actor = { kind = "agent", session = work.session }, bookkeeping = true, file = path,
-      now = step.now, operations = operations_of(work, step) }, function(result) handle(work, step, result) end)
+    edit.apply({ actor = { kind = "agent", session = work.session }, bookkeeping = not step.operations or nil, file = path,
+      now = step.now, operations = step.operations and kept_operations(work, step.operations, path) or operations_of(work, step) },
+      function(result) handle(work, step, result) end)
   end)
 end
 
@@ -1141,23 +1176,41 @@ local function note_of(work, phase, reason)
   if work.cause == "budget" then
     return ("The agent %s was stopped, because the budget of %d tokens is used up"):format(work.record.name, work.record.limits.budget)
   end
-  if phase == "stopped" then return ("The agent %s was stopped"):format(work.record.name) end
+  if phase == "stopped" then
+    return ("The agent %s was stopped"):format(work.record.name) .. (work.cause_text and ", because " .. work.cause_text or "")
+  end
   if phase == "failed" then return ("The run of the agent %s failed: %s"):format(work.record.name, quoted(tostring(reason))) end
 end
 
 local function child_note(work)
-  if work.child_note ~= "due" then return nil end
+  local is_late = is_alone(work) and work.cause ~= nil and work.outcome ~= "stopped" and work.child_note == nil
+    and next(work.stopped) ~= nil
+  if work.child_note ~= "due" and not is_late then return nil end
+  local reason = work.child_note == "due" and ("the budget of %d tokens is used up"):format(work.record.limits.budget) or work.cause_text
   work.child_note = "written"
-  return ("The child sessions of the agent %s were stopped, because the budget of %d tokens is used up"):format(work.record.name,
-    work.record.limits.budget)
+  if is_alone(work) and work.outcome == "finished" then work.outcome, work.ending = "stopped", "stopped" end
+  return ("The child sessions of the agent %s were stopped"):format(work.record.name) .. (reason and ", because " .. reason or "")
+end
+
+local function keep_reason(work, note)
+  if note and (work.cause ~= "user" or work.cause_text) then work.end_note = (work.end_note and work.end_note .. ". " or "") .. note end
+  return note
 end
 
 local function end_run(work, reason)
+  if work.on_ending then work.on_ending(work, reason) end
   local phase = work.cause and "stopped" or reason == "ok" and "finished" or reason == "cancelled" and "stopped" or "failed"
   work.outcome = phase
   records.change(work.session, { finished = os.time(), reason = work.cause or tostring(reason) })
   if phase == "failed" and reason == "error" then reason = failure_of(work) or reason end
-  push(work, { outcome = true, phase = phase, note = note_of(work, phase, reason) or child_note(work) })
+  if work.scheduled then
+    work.ending = phase
+    if not is_alone(work) then schedule.stopping(work.scheduled, phase) end
+    records.change(work.session, { has_ended = true, leaves = next(work.active) ~= nil or nil })
+  end
+  for _, operations in ipairs(work.kept) do push(work, { operations = operations }) end
+  work.kept = {}
+  push(work, { outcome = true, phase = phase, note = keep_reason(work, note_of(work, phase, reason) or child_note(work)) })
 end
 
 local function on_end(work, session, result)
@@ -1175,20 +1228,33 @@ local function on_end(work, session, result)
   elseif session == work.session then
     if work.starting then work.ended = result else end_run(work, result.reason) end
   elseif not work.active[work.session] then
-    push(work, { note = child_note(work) })
+    push(work, { note = keep_reason(work, child_note(work)) })
   end
   refresh(work)
   settle(work)
 end
 
+local function end_later(work, session, result)
+  if not is_alone(work) or session == work.session or work.refused[session] then return on_end(work, session, result) end
+  work.leaving[session] = result
+  vim.defer_fn(function()
+    if work.leaving[session] ~= result then return end
+    work.leaving[session] = nil
+    on_end(work, session, result)
+  end, M.WAKE)
+end
+
 local function on_start(work, session)
-  if not sessions.may_run(session) then
-    work.refused[session] = true
+  local is_over = is_alone(work) and work.record.has_ended == true and not next(work.active)
+  if is_over or not sessions.may_run(session) then
+    work.refused[session] = is_over and "over" or true
     return
   end
+  if work.leaving[session] then count(work, session, work.leaving[session].usage) end
+  work.leaving[session] = nil
   work.active[session], work.seen[session], work.stopped[session] = true, nil, nil
   if session == work.session then
-    work.cause, work.child_note, work.failed_requests, work.stopped = nil, nil, nil, {}
+    work.cause, work.cause_text, work.child_note, work.failed_requests, work.end_note, work.stopped = nil, nil, nil, nil, nil, {}
     if plan then plan.on_run(work) end
     if is_open(work) and not work.starting then
       work.mark = clock.mark()
@@ -1208,7 +1274,7 @@ local function follow(work)
       work.requests[session] = request
       if not refresh(work) and is_open(work) then records.change(work.session, {}) end
     end,
-    on_end = function(session, result) on_end(work, session, result) end,
+    on_end = function(session, result) end_later(work, session, result) end,
   })
 end
 
@@ -1307,8 +1373,9 @@ local function start(view)
   local earlier, opened = works[session], false
   local before = earlier and earlier.record.id == view.id and earlier
   local work = { session = session, title = view.title, active = {}, requests = {}, seen = {}, steps = {}, told = {}, refused = {},
+    leaving = {},
     ends = before and vim.deepcopy(before.ends) or {}, closed_before = before and vim.deepcopy(before.closed_before) or {}, users = {},
-    outcome = "stopped", starting = true, stopped = {} }
+    outcome = "stopped", starting = true, stopped = {}, kept = {}, unwritten = {}, on_ending = view.on_ending }
   local function undo()
     if opened then records.undo(session) end
     if work.unfollow then work.unfollow() end
@@ -1326,11 +1393,14 @@ local function start(view)
     local current = inspect(view.target)
     if current.refused or not same(view, current) then return nil, nil, true end
     work.record = { session = session, file = view.path, id = view.id, name = name_of(view, session), limits = view.limits,
-      before = before, usage = before, phase = "running", is_busy = true, started = os.time() }
+      before = before, usage = before, phase = "running", is_busy = true, started = os.time(),
+      is_fixed = view.scheduled and view.way == "assign" and view.scheduled.is_approved or nil }
     opened, reason = records.open(work.record)
     if not opened then return nil, reason end
     local allowed, refused = sessions.may_run(session)
     if not allowed then return nil, refused end
+    local unfit = view.on_session and view.on_session(session)
+    if unfit then return nil, unfit end
     local result = write_start(view, work.record.name, now)
     if not result.ok then return nil, result.message or result.reason, CHANGED_FILE[result.reason] end
     records.change(session, { last_state = result.results[1].state or vim.NIL, clock_start = now })
@@ -1348,31 +1418,132 @@ local function start(view)
   end
   replace_works(work, earlier)
   chosen[view.id] = nil
+  work.scheduled = view.scheduled
+  if work.scheduled then
+    schedule.begun(work.scheduled, sessions.path(session), view.target.is_alone and { is_alone = true, agent = work.record.name,
+      clock = work.record.clock_start and minute_of(work.record.clock_start), last = os.time() } or nil)
+  elseif property(view.outline, view.heading, "AUTOSTART") then
+    schedule.handled(view.outline, view.heading, view.path)
+  end
   if plan then plan.on_start(work) end
   begin_run(work, view)
   return work
 end
 
+local function start_claimed(view)
+  if not view.scheduled or view.way ~= "assign" then return start(view) end
+  local place, refused, is_elsewhere = schedule.claim(view.scheduled)
+  if not place then return nil, refused, nil, is_elsewhere and "elsewhere" or "unwritten" end
+  local ran, work, problem, changed = pcall(start, view)
+  if not ran then
+    schedule.broke(view.scheduled, work)
+    error(work, 0)
+  end
+  if not work then schedule.unclaim(view.scheduled, place) end
+  return work, problem, changed
+end
+
+local function write_id(view)
+  if view.scheduled.has_id then return true end
+  local result
+  edit.apply({ actor = { kind = "user" }, origin = "agenda", file = view.path, operations = { { op = "set",
+    at = address.of(view.outline, view.heading), revisions = view.revisions, properties = { { name = "ID", value = view.id } } } },
+    permit = function(path, reason, done) done(path == view.path and reason == view.protected) end }, function(each) result = each end)
+  return result.ok, result.message or result.reason
+end
+
+local function put_off(target, view, key)
+  local current = inspect(target)
+  if not current.scheduled or not current.scheduled.is_due then return end
+  local written, problem = write_id(current)
+  if not written then return say("the answer could not be kept: " .. problem) end
+  local text, reason = schedule.answer(view.scheduled, key == "n" and "no" or "later")
+  say(text or reason, text and vim.log.levels.INFO)
+  schedule.look_soon()
+  schedule.tell_rest()
+end
+
+local function approve(target, view)
+  local current = inspect(target)
+  if current.refused then tools_kit().stop(current.refused) end
+  if not same(view, current) then
+    return consider(target, "The heading or its limits changed since the question, so nothing was approved yet")
+  end
+  local written, problem = write_id(current)
+  if not written then return say("nothing was approved: the ID could not be written: " .. problem) end
+  current = inspect(target)
+  local saved, reason = approval.save(current)
+  if saved then
+    saved, reason = schedule.approve(current.scheduled)
+    if not saved then approval.withdraw(current.id) end
+  end
+  if not saved then return say("nothing was approved: " .. reason) end
+  local starts = (current.scheduled.is_due and "Start: " or "Next start: ") .. schedule.next_start(current.scheduled)
+  say("approved for unattended runs. " .. (approval_question.why_not() or starts), vim.log.levels.INFO)
+end
+
+local function withdraw(view)
+  local done, problem = approval.withdraw(view.id)
+  schedule.look_soon()
+  say(done and "the approval is withdrawn. From now on you are asked before it starts" or "the approval is still there: " .. problem,
+    done and vim.log.levels.INFO)
+end
+
+local function ask_without_start(target, view)
+  local about = view.scheduled
+  local rows = { warning(view.refused), fact("File", view.path), fact("Scheduled", schedule.fact_text(about)) }
+  local asks, keys = about.is_due and not about.starts_alone, { { "n", "no" } }
+  if about.is_approved then table.insert(keys, 1, { "w", "withdraw" }) end
+  if asks then keys[#keys + 1] = { "l", "later" } end
+  open_question(rows, { title = "Scheduled task", heading = view.title, keys = keys,
+    does = "This task cannot start now. "
+      .. (about.is_approved and "It is approved for unattended runs, and w withdraws the approval. " or "")
+      .. (asks and schedule.no_or_later(about) or "n changes nothing"),
+    on_answer = guarded(function(key)
+      if key == "w" then return withdraw(view) end
+      if key and asks then put_off(target, view, key) end
+    end) })
+end
+
+local YES_NO = { { "y", "yes", whole = true }, { "n", "no" } }
+local YES_NO_LATER = { { "y", "yes", whole = true }, { "n", "no" }, { "l", "later" } }
+
 function consider(target, remark)
   if not sessions.available() then tools_kit().stop(sessions.MISSING) end
   local view = inspect(target)
+  if view.refused and view.way == "assign" and view.scheduled and (view.scheduled.is_due or view.scheduled.is_approved) then
+    return ask_without_start(target, view)
+  end
   if view.refused then tools_kit().stop(view.refused) end
   if remark then table.insert(view.rows, 1, warning(remark)) end
   local again = remark and vim.list_slice(view.rows, 2) or view.rows
   local is_new = view.way == "assign"
-  open_question(view.rows, { title = is_new and "Give to an agent" or "Continue", heading = view.title,
-    does = is_new and "Yes gives this heading to an agent, which starts now" or "Yes lets the agent go on with this heading now",
-    keys = { { "y", "yes", whole = true }, { "n", "no" } }, on_answer = guarded(function(key)
+  local is_due = is_new and view.scheduled ~= nil and view.scheduled.is_due
+  local own = approval_question.keys(view) or {}
+  open_question(view.rows, { title = own.title or is_due and "Scheduled task" or is_new and "Give to an agent" or "Continue",
+    heading = view.title,
+    does = own.does or is_due and "Yes starts the agent now. " .. schedule.no_or_later(view.scheduled)
+      or is_new and "Yes gives this heading to an agent, which starts now"
+      or "Yes lets the agent go on with this heading now",
+    keys = own.keys or is_due and YES_NO_LATER or YES_NO, on_answer = guarded(function(key)
+      if key == "w" then return withdraw(view) end
+      if key == "a" then
+        view.rows = again
+        return approve(target, view)
+      end
+      if key == "s" then key = "y" end
+      if is_due and key and key ~= "y" and not view.scheduled.starts_alone then return put_off(target, view, key) end
       if key ~= "y" then return end
       view.rows = again
       local current = inspect(target)
       if current.refused then tools_kit().stop(current.refused) end
       local started, problem, changed = nil, nil, not same(view, current)
-      if not changed then started, problem, changed = start(view) end
+      if not changed then started, problem, changed = start_claimed(view) end
       if changed and not problem then
         return consider(target, "The heading or its limits changed since the question, so nothing was started yet")
       end
       if not started then say("nothing was started: " .. problem) end
+      if is_due then schedule.look_soon() end
     end) })
 end
 
@@ -1447,6 +1618,7 @@ local function release_adrift(target)
   ask_adrift(target, { title = "Release", does = "Yes takes this heading back from the agent", keeps_done = true }, function(view, time)
     write_adrift(target, view, time, { { op = "set", at = view.address, revisions = view.revisions,
       properties = { { name = "AGENT", value = false }, { name = "AGENT_LAST", value = view.agent } } } })
+    schedule.look_soon()
   end)
 end
 
@@ -1532,21 +1704,27 @@ local function with_session(ctx, place, name, again, use)
   end, { input = function(given, done) vim.ui.select(list, given, done) end })
 end
 
-local function with_work(ctx)
+local function with_work(ctx, place)
   if ctx.session then
     local work = works[ctx.session]
     if work and is_open(work) then return work end
     tools_kit().stop("the agent is not in this Neovim")
   end
-  local place = here(ctx)
+  place = place or here(ctx)
   if place.work then return place.work end
   tools_kit().stop(place.agent and "the agent of this heading is not in this Neovim" or "no agent works on this heading")
 end
 
+local function assign_target(path, at)
+  return { path = path, address = at, way = "assign",
+    added = plan and function(view) return plan.for_assign(view.id, view.path, view.outline, view.heading) end }
+end
+
+function M.assign_at(path, at) consider(assign_target(path, at)) end
+
 function M.assign(ctx)
   local place = here(ctx)
-  consider({ path = place.path, address = place.address, way = "assign",
-    added = plan and function(view) return plan.for_assign(view.id, view.path, view.outline, view.heading) end })
+  M.assign_at(place.path, place.address)
 end
 
 function M.continue(ctx)
@@ -1579,8 +1757,20 @@ local function release_known(ctx, place)
   end, first)
 end
 
+local function stop_alone(ctx, place)
+  if place.work then return false end
+  local saved = schedule.saved(ctx.state.outline, tools_kit().need_heading(ctx), paths.resolve(place.path) or place.path)
+  if not (saved and saved.is_elsewhere and saved.is_alone) then return false end
+  local done, problem = schedule.ask_to_stop(saved.key)
+  if not done then tools_kit().stop("the unattended run could not be asked to stop: " .. tostring(problem)) end
+  say("the unattended run is asked to stop within some seconds. If the file has unsaved changes, save them, so that the run can write its "
+    .. "note and give the heading back", vim.log.levels.INFO)
+  return true
+end
+
 function M.release(ctx)
   local place = here(ctx)
+  if stop_alone(ctx, place) then return end
   local twice = place.work and address.told_twice(ctx.state.outline, place.id)
   if twice then tools_kit().stop("the ID of this heading is in this file twice, " .. twice) end
   if place.work then
@@ -1591,7 +1781,9 @@ function M.release(ctx)
 end
 
 function M.stop(ctx)
-  local work = with_work(ctx)
+  local place = not ctx.session and here(ctx) or nil
+  if place and stop_alone(ctx, place) then return end
+  local work = with_work(ctx, place)
   if not next(work.active) then
     local checks = plan and plan.is_checking(work.record.id, work.record.file)
     tools_kit().stop("the agent of this heading does not run" .. (checks and (". Its check %s, and %svk in this file stops it"):format(
@@ -1608,6 +1800,15 @@ function M.open(ctx)
     return sessions.show(session)
   end
   local place = here(ctx, true)
+  local outline, heading = ctx.state.outline, tools_kit().need_heading(ctx)
+  local saved = not place.record and schedule.saved(outline, heading, paths.resolve(place.path) or place.path)
+  if saved and saved.is_elsewhere then
+    tools_kit().stop(saved.is_alone and "the agent works unattended. Its session can be opened here when the run has ended"
+      or ("the agent works in another Neovim, with the process ID %d. Open its session there"):format(saved.pid))
+  end
+  local session = saved and sessions.open_file(saved.path)
+  if saved then schedule.seen(outline, heading, paths.resolve(place.path) or place.path) end
+  if session then return sessions.show(session) end
   with_session(ctx, place, "agent_open", M.open, function(own)
     if not own then tools_kit().stop("the session of this heading is not open in this Neovim") end
     sessions.show(own.session)
@@ -1723,6 +1924,7 @@ local function on_state(event)
   local work = record and works[record.session]
   if not work then return end
   local path = paths.resolve(data.path) or data.path
+  if not data.bookkeeping then work.was_done, work.was_repeated = data.done == true, work.was_repeated or data.repeated == true end
   if path == record.file then learn(work) end
   if not data.done or not data.actor or data.actor.kind ~= "user" then return end
   local function finish_here()
@@ -1810,20 +2012,54 @@ function M.define(given)
   kit.define("agent_deny", { "mn" }, "deny what the agent asks", M.deny)
   kit.define("agent_open", { "mo" }, "open the session of the agent", M.open)
   kit.define("agents", { "ml" }, "all agents", function() require("straps-org.agenda").commands.agents() end)
+  kit.define("scheduled_task", { "md" }, "ask about the scheduled task that is due", schedule.next)
 end
 
 function M.set_plan(given) plan = given end
 
+function M.keep(session, id, operations)
+  local record = records.of_session(session)
+  local work = record and record.is_fixed and record.id == id and works[session]
+  if not work then return false end
+  table.insert(work.kept, vim.tbl_map(function(each)
+    each = vim.tbl_extend("force", each, { at = { id = id } })
+    each.revisions = nil
+    return each
+  end, operations))
+  return true
+end
+
+function M.unwritten(work)
+  local notes, state = {}, nil
+  local function add(operations)
+    for _, each in ipairs(operations) do
+      notes[#notes + 1] = each.op == "note" and each.text or each.note
+      state = each.state or state
+    end
+  end
+  for _, operations in ipairs(work.unwritten) do add(operations) end
+  for _, operations in ipairs(work.kept) do add(operations) end
+  for _, step in ipairs(work.steps) do add(step.operations or { { note = step.note } }) end
+  return table.concat(notes, "\n"), state
+end
+
+function M.stop_run(work, text)
+  if not work.cause then work.cause, work.cause_text = "limit", text end
+  sessions.stop(work.session)
+end
+
 local function condition(work)
   local is_live = is_open(work)
   return { is_open = is_live, is_active = is_live and (next(work.active) ~= nil or work.starting == true),
-    outcome = work.outcome, is_leaving = work.record.has_ended == true,
+    outcome = work.outcome,
+    clock = work.record.clock_start and minute_of(work.record.clock_start) or nil, is_leaving = work.record.has_ended == true,
     stopped = (work.cause == "budget" or work.child_note) and "budget" or (work.cause or next(work.stopped)) and "user" or nil }
 end
 
 local function place_of(path, directory) return { project = project_warning(path, directory), protected = (paths.protected(path)) } end
 
-M.steps = { text = text_for_agent, place = place_of, model = function() return sessions.model() end, inspect = inspect, start = start,
+M.steps = { text = request_text.text, place = place_of, model = function() return sessions.model() end, inspect = inspect, start = start,
+  start_claimed = start_claimed, target = assign_target, retry = function() retry(false, true) end,
   finish = finish_assignment, condition = condition, ask = open_question, is_asking = function() return question ~= nil end,
   fact = fact, warning = warning, place_warnings = place_warnings, one_line = one_line, guarded = guarded }
 

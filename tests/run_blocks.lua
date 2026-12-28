@@ -1,6 +1,7 @@
 local T = ...
 local here = vim.fs.dirname(vim.fs.abspath(arg[0]))
 local straps = vim.env.STRAPS or vim.fs.joinpath(vim.fs.dirname(vim.fs.dirname(here)), "straps")
+local classifier = vim.env.STRAPS_CLASSIFIER or vim.fs.joinpath(vim.fs.dirname(vim.fs.dirname(here)), "straps-classifier")
 
 for _, with_straps in ipairs({ false, true }) do
   T.test("quitting Neovim ends the block and removes its folder, " .. (with_straps and "with" or "without") .. " Straps", function()
@@ -41,7 +42,7 @@ local child, test = H.child, H.test
 local has_python = vim.fn.executable("python3") == 1
 
 local PREPARE = [==[
-local folder, straps = ...
+local folder, straps, classifier = ...
 vim.env.HOME, vim.env.TMPDIR, vim.env.XDG_RUNTIME_DIR = folder .. "/home", folder .. "/tmp", folder .. "/run"
 for _, name in ipairs({ "home", "tmp", "run", "sessions" }) do vim.fn.mkdir(folder .. "/" .. name, "p", 448) end
 _G.folder = folder
@@ -51,12 +52,41 @@ if straps and not package.loaded["straps"] then
   vim.opt.runtimepath:prepend(straps)
   require("straps").setup({ session_dir = folder .. "/sessions", gzip = false })
   _G.registry, _G.mode = require("straps.registry"), ""
-  registry.define({ name = "hook.guard.block_test", kind = "hook", source = [=[return function(op, name, input, result)
+  _G.waits, _G.seen_grants = { wait = { 30 }, twice = { 100, 100 }, longwait = { 2000 } }, {}
+  function _G.see(site) _G.seen_grants[site] = math.max(_G.seen_grants[site] or 0, vim.tbl_count(registry.granted(vim.fn.bufnr("a.org")))) end
+  registry.define({ name = "fn.subprocess_limit", kind = "fn", source = [=[return function()
+    _G.see("limit")
+    return math.huge
+  end]=] }, { scope = "global" })
+  registry.define({ name = "hook.before_tool.block_test", kind = "hook", source = [=[return function(name)
+    if name == "bash" then _G.see("tool") end
+  end]=] }, { scope = "global" })
+  registry.define({ name = "hook.guard.block_test", kind = "hook", source = [=[return function(op, name, input, given)
     if name ~= "bash" then return true end
+    _G.see(op)
+    for _, time in ipairs(op == "before" and _G.waits[_G.mode] or {}) do
+      given.await(function(resolve) vim.defer_fn(function() resolve() end, time) end)
+      _G.see("waited")
+    end
+    if op == "before" and _G.mode == "ask" then
+      local choice = require("straps.dock").confirm(given, function() return 2 end, { name = "bash", title = "the test guard asks", preview = "text",
+        choices = { { label = "yes", key = "y", index = 1 }, { label = "no", key = "n", index = 2 } } })
+      if choice ~= 1 then return false, "declined" end
+    end
     if op == "before" and _G.mode == "veto" then return false, "not here" end
-    if op == "after" and _G.mode == "change" then return (result:gsub("one", "[hidden]")) end
+    if op == "after" and _G.mode == "change" then return (given:gsub("one", "[hidden]")) end
     return true
   end]=] }, { scope = "global" })
+  if classifier then
+    vim.opt.runtimepath:prepend(classifier)
+    require("straps_classifier").setup({ models = { typesafe = "judge" }, best_effort = { enabled = true, acknowledge_risk = true,
+      disclosure_approved = true, auto = true, second_judge = false, adapter = { name = "typesafe", votes = 1 } } })
+    _G.verdict, _G.verdicts = { "ok", "fine" }, 0
+    require("straps_classifier.best_effort").verdict = function()
+      _G.verdicts = _G.verdicts + 1
+      return _G.verdict[1], _G.verdict[2], nil, _G.verdict[3]
+    end
+  end
 end
 function _G.window()
   for _, win in ipairs(vim.api.nvim_list_wins()) do
@@ -85,9 +115,9 @@ function _G.is_running()
 end
 ]==]
 
-local function begin(text, options, with_straps)
+local function begin(text, options, with_straps, with_classifier)
   H.begin({ ["a.org"] = text }, options)
-  child.lua(PREPARE, H.folder, with_straps and straps or nil)
+  child.lua(PREPARE, H.folder, with_straps and straps or nil, with_classifier and classifier or nil)
   H.edit("a.org")
 end
 
@@ -219,7 +249,7 @@ for _, with_straps in ipairs({ false, true }) do
       else
         local pipeline = require("straps.pipeline")
         _G.real_observe = _G.real_observe or pipeline.observe_command
-        pipeline.observe_command = function(input, ctx) table.insert(commands, input.command) return _G.real_observe(input, ctx) end
+        pipeline.observe_command = function(input, ...) table.insert(commands, input.command) return _G.real_observe(input, ...) end
       end
     ]])
     local shown = run(5)
@@ -440,6 +470,167 @@ test("the grant lasts for one call, and guards and the user's own question still
   run(2)
   T.eq(false, made("ran"))
   T.eq(0, child.lua("return grants()"))
+end)
+
+local function guard_test(name, body, steps, with_classifier)
+  test(name, function()
+    begin(block("sh", body), nil, true, with_classifier)
+    child.lua([[
+      _G.review, _G.pipeline = require("straps.permission_review"), require("straps.pipeline")
+      function _G.grants() return vim.tbl_count(registry.granted(vim.fn.bufnr("a.org"))) end
+      _G.most, _G.seen_grants, _G.watch, _G.whole, _G.reports = 0, {}, vim.uv.new_timer(), pipeline.observe_command, pipeline.observe_command_on_confirm
+      _G.stray = nil
+      _G.watch:start(0, 5, vim.schedule_wrap(function()
+        _G.most, _G.stray = math.max(_G.most, #review.entries()), _G.stray or registry.active_scope()
+      end))
+    ]])
+    local ok, problem = xpcall(function()
+      T.eq(0, child.lua("return #review.entries()"))
+      steps()
+    end, debug.traceback)
+    child.lua([[
+      _G.mode, pipeline.observe_command, pipeline.observe_command_on_confirm = "", _G.whole, _G.reports
+      _G.watch:stop()
+      _G.watch:close()
+      for _, each in ipairs(review.requests()) do pcall(review.answer, each.id, "no") end
+    ]])
+    if not ok then
+      pcall(act, "run_stop", 2)
+      error(problem, 0)
+    end
+  end)
+end
+
+local function begin_run(mode)
+  child.lua("_G.mode = ...", mode)
+  act("run_block", 2)
+  wait("return question()")
+  answer("y")
+end
+
+local function yes() return child.lua("local request = review.requests()[1] return { review.answer(request.id, 'yes', request.text) }") end
+
+guard_test("a block holds the permission for bash only while Straps asks, also after a guard waited twice", "sleep 0.3; echo one", function()
+  begin_run("twice")
+  T.eq(0, child.lua("vim.wait(50) return grants()"))
+  T.eq(0, child.lua("vim.wait(100) return grants()"))
+  finished()
+  T.eq({ 0, 0, 0 }, child.lua("return { _G.most, #review.entries(), grants() }"))
+  T.eq(true, text():find(": one", 1, true) ~= nil)
+  T.eq({ before = 0, waited = 0, tool = 0, limit = 0, after = 0 }, child.lua("return _G.seen_grants"))
+  T.eq(vim.NIL, child.lua("return _G.stray or registry.active_scope() or vim.NIL"))
+end)
+
+guard_test("a yes to the request of a guard runs the block, and a no refuses it", "echo one", function()
+  begin_run("ask")
+  T.eq(true, wait("return #review.entries() == 1", 2000))
+  T.eq(0, child.lua("return grants()"))
+  T.eq({ true }, yes())
+  finished()
+  T.eq(true, text():find(": one", 1, true) ~= nil)
+  T.eq({ 1, 0, 0 }, child.lua("return { _G.most, #review.entries(), grants() }"))
+  local before = text()
+  child.notices()
+  begin_run("ask")
+  T.eq(true, wait("return #review.entries() == 1", 2000))
+  T.eq({ true }, child.lua("return { review.answer(review.requests()[1].id, 'no') }"))
+  finished()
+  T.eq(before, text())
+  T.eq(true, table.concat(child.notices(), " "):find("blocked", 1, true) ~= nil)
+  T.eq({ 0, 0 }, child.lua("return { #review.entries(), grants() }"))
+end)
+
+guard_test("after a guard waited, the confirmation hook of the file still decides, and the permission lasts only while that hook runs", "echo ran >> ran", function()
+  child.lua([[
+    _G.confirm_mode, _G.in_confirm, _G.in_wait = "refuse", nil, nil
+    registry.define({ name = "hook.confirm", kind = "hook", source = [=[return function(name, input, given)
+      _G.in_confirm = vim.tbl_count(registry.granted(vim.fn.bufnr("a.org")))
+      if _G.confirm_mode == "raise" then error("the policy broke", 0) end
+      if _G.confirm_mode == "refuse" then return false, "the policy says no" end
+      vim.defer_fn(function() _G.in_wait = vim.tbl_count(registry.granted(vim.fn.bufnr("a.org"))) end, 50)
+      given.await(function(resolve) vim.defer_fn(function() resolve() end, 150) end)
+      local function parts(...) return { select("#", ...), (select(2, ...)), (select(3, ...)) } end
+      _G.three = parts(given.await(function(resolve) resolve(nil, "second", 3, nil) end))
+      return true
+    end]=] }, { scope = vim.fn.bufnr("a.org") })
+  ]])
+  child.notices()
+  begin_run("wait")
+  finished()
+  T.eq(true, table.concat(child.notices(), " "):find("the policy says no", 1, true) ~= nil)
+  T.eq({ 1, 0, 0, false }, { child.lua("return _G.in_confirm"), child.lua("return _G.most"), child.lua("return grants()"), made("ran") })
+  child.lua("_G.confirm_mode = 'raise'")
+  begin_run("")
+  finished()
+  T.eq(true, table.concat(child.notices(), " "):find("the policy broke", 1, true) ~= nil)
+  T.eq({ 0, false }, { child.lua("return grants()"), made("ran") })
+  child.lua("_G.confirm_mode = 'wait'")
+  begin_run("")
+  finished()
+  T.eq({ 1, 0, 0, true }, { child.lua("return _G.in_confirm"), child.lua("return _G.in_wait"), child.lua("return grants()"), made("ran") })
+  T.eq({ 4, "second", 3 }, child.lua("return _G.three"))
+end)
+
+guard_test("with a Straps that reports no confirmation, a block asks once more only after a guard waited", "echo ran >> ran; echo one", function()
+  child.lua("pipeline.observe_command_on_confirm, pipeline.observe_command = nil, function(input, given) return _G.whole(input, given) end")
+  begin_run("")
+  finished()
+  T.eq({ 0, 0 }, child.lua("return { _G.most, grants() }"))
+  T.eq(true, text():find(": one", 1, true) ~= nil)
+  begin_run("wait")
+  T.eq(true, wait("return #review.entries() == 1", 2000))
+  T.eq(0, child.lua("return grants()"))
+  T.eq({ true }, yes())
+  finished()
+  T.eq({ 0, 0 }, child.lua("return { #review.entries(), grants() }"))
+  T.eq({ "ran", "ran" }, vim.fn.readfile(H.folder .. "/ran"))
+  begin_run("veto")
+  finished()
+  T.eq(0, child.lua("return grants()"))
+  T.eq({ "ran", "ran" }, vim.fn.readfile(H.folder .. "/ran"))
+end)
+
+guard_test("a caller between the block and Straps that drops the confirmation report brings a question and no permission", "echo one", function()
+  child.lua("pipeline.observe_command = function(input, given) return _G.whole(input, given) end")
+  begin_run("")
+  T.eq(true, wait("return #review.entries() == 1", 2000))
+  T.eq({ true }, yes())
+  finished()
+  T.eq(true, text():find(": one", 1, true) ~= nil)
+  T.eq({ before = 0, tool = 0, limit = 0, after = 0 }, child.lua("return _G.seen_grants"))
+  T.eq({ 0, 0 }, child.lua("return { #review.entries(), grants() }"))
+end)
+
+guard_test("a stop while a guard waits leaves no request and no grant, and Straps does not reach the hooks before the tool", "echo ran > ran", function()
+  begin_run("longwait")
+  child.lua("vim.wait(100)")
+  act("run_stop", 2)
+  T.eq(true, wait("return _G.seen_grants.waited ~= nil", 4000))
+  child.lua("vim.wait(300)")
+  T.eq({ 0, 0, 0 }, child.lua("return { _G.most, #review.entries(), grants() }"))
+  T.eq({ before = 0, waited = 0 }, child.lua("return _G.seen_grants"))
+  T.eq(false, made("ran"))
+end)
+
+guard_test("unloading the Org file while a guard that asks nothing waits ends the run without a question", "echo ran > ran", function()
+  begin_run("longwait")
+  child.lua("vim.wait(100) vim.cmd('bdelete! ' .. vim.fn.bufnr('a.org'))")
+  child.lua("vim.wait(2500)")
+  T.eq(false, made("ran"))
+  T.eq({ 0, 0 }, child.lua("return { _G.most, #review.entries() }"))
+  T.eq(true, table.concat(child.notices(), " "):find("bash: its buffer was closed, so nothing was run", 1, true) ~= nil)
+end)
+
+guard_test("closing the Org file while a guard that asks nothing waits ends the run without a question", "echo ran > ran", function()
+  begin_run("longwait")
+  local buf = child.lua("vim.wait(100) return vim.fn.bufnr('a.org')")
+  child.lua("vim.cmd('bwipeout! ' .. ...)", buf)
+  child.lua("vim.wait(2500)")
+  T.eq(false, child.lua("return (select(2, registry.scope_parent(...)))", buf))
+  T.eq(false, made("ran"))
+  T.eq({ 0, 0 }, child.lua("return { _G.most, #review.entries() }"))
+  local told = table.concat(child.notices(), " ")
+  T.eq({ true, false, false }, { told:find("bash: its buffer was closed, so nothing was run", 1, true) ~= nil, told:find("traceback", 1, true) ~= nil, told:find(".lua:", 1, true) ~= nil })
 end)
 
 test("results are written below the block and replaced", function()
@@ -1503,3 +1694,161 @@ test("every line of the user stays in random files with outputs that change", fu
   T.eq(true, written > refused)
   if vim.env.CASES then print(("written %d, refused %d"):format(written, refused)) end
 end)
+
+child.stop()
+H = dofile(here .. "/org.lua").start(T, 110, 45)
+child, test = H.child, H.test
+
+local function classifier_test(name, body, steps)
+  if not vim.uv.fs_stat(classifier .. "/lua/straps_classifier/entries.lua") then
+    return T.test(name, function() T.leave_out("set STRAPS_CLASSIFIER to the folder of straps-classifier") end)
+  end
+  guard_test(name, body, function()
+    child.lua(dofile(here .. "/classifier_child.lua"))
+    child.lua([[
+      _G.plugin, _G.best = require("straps_classifier"), require("straps_classifier.best_effort")
+      _G.effective, _G.stand_in = _G.effective or plugin.effective, _G.stand_in or best.verdict
+      _G.verdict, _G.verdicts, _G.waits.short, plugin.effective, plugin.installed, best.verdict = { "ask", "it changes files" }, 0, { 400 }, _G.effective, true, _G.stand_in
+    ]])
+    steps()
+  end, true)
+end
+
+classifier_test("your yes to a block also answers an objection of straps-classifier", "echo ran > ran", function()
+  begin_run("")
+  finished()
+  T.eq(true, made("ran"))
+  T.eq({ 0, 1, 0 }, child.lua("return { _G.most, _G.verdicts, grants() }"))
+  T.eq({ 1, 0 }, child.lua("return allowances()"))
+end)
+
+classifier_test("a refusal of straps-classifier stops a block that you approved", "echo ran > ran", function()
+  child.lua("_G.verdict = { 'deny', 'not this one' }")
+  begin_run("")
+  finished()
+  T.eq(false, made("ran"))
+  has(said(), "classifier: not this one")
+  T.eq({ 0, 1 }, child.lua("return { _G.most, _G.verdicts }"))
+  T.eq({ 1, 0 }, child.lua("return allowances()"))
+end)
+
+classifier_test("an objection that needs your own answer still asks about a block that you approved", "echo ran > ran", function()
+  child.lua("_G.verdict = { 'ask', 'it names a control', true }")
+  begin_run("")
+  T.eq(true, wait("return #review.entries() == 1", 2000))
+  T.eq(false, made("ran"))
+  T.eq({ true }, yes())
+  finished()
+  T.eq(true, made("ran"))
+end)
+
+classifier_test("with a straps-classifier that cannot take an approval, an objection asks as before", "echo ran > ran", function()
+  child.lua("entries.approve_call = nil")
+  begin_run("")
+  T.eq(true, wait("return #review.entries() == 1", 2000))
+  T.eq(false, made("ran"))
+  T.eq({ true }, yes())
+  finished()
+  T.eq(true, made("ran"))
+end)
+
+classifier_test("with a straps-classifier that is not set up, a block asks for no approval", "echo ran > ran", function()
+  child.lua("plugin.installed = false")
+  begin_run("")
+  T.eq(true, wait("return #review.entries() == 1", 2000))
+  T.eq(0, child.lua("return #_G.approved"))
+  T.eq({ true }, yes())
+  finished()
+  T.eq(true, made("ran"))
+end)
+
+classifier_test("a block that you stop while straps-classifier assesses it runs when you start it again, and the first assessment asks nothing later", "echo ran >> ran", function()
+  child.lua([[
+    _G.returned = 0
+    best.verdict = function(_, _, ctx)
+      _G.verdicts = _G.verdicts + 1
+      if _G.verdicts == 1 then ctx.await(function(resolve) vim.defer_fn(resolve, 1500) end) end
+      _G.returned = _G.returned + 1
+      return "ask", "it changes files"
+    end
+  ]])
+  begin_run("")
+  T.eq(true, wait("return _G.verdicts == 1", 2000))
+  act("run_stop", 2)
+  finished()
+  T.eq(false, made("ran"))
+  begin_run("")
+  finished()
+  T.eq(true, wait("return _G.returned == 2", 4000))
+  child.lua("vim.wait(300)")
+  T.eq({ 0, 2, 0 }, child.lua("return { _G.most, _G.verdicts, grants() }"))
+  T.eq({ 2, 0 }, child.lua("return allowances()"))
+  T.eq({ "ran" }, vim.fn.readfile(H.folder .. "/ran"))
+end)
+
+classifier_test("a block that you approved ends as blocked when straps-classifier raises an error", "echo ran > ran", function()
+  child.lua([[best.verdict = function() _G.verdicts = _G.verdicts + 1 error("boom") end]])
+  begin_run("")
+  finished()
+  T.eq(false, made("ran"))
+  has(said(), "blocked by hook.guard.classifier")
+  T.eq({ 1, 0 }, child.lua("return allowances()"))
+  T.eq(false, child.lua("return is_running()"))
+end)
+
+classifier_test("a block that you approved runs over an objection while straps-classifier counts you as away", "echo ran > ran", function()
+  child.lua([[plugin.effective = function()
+    local now = _G.effective()
+    now.best_effort.unattended = true
+    return now
+  end]])
+  begin_run("")
+  finished()
+  T.eq(true, made("ran"))
+  T.eq({ 0, 1 }, child.lua("return { _G.most, _G.verdicts }"))
+end)
+
+classifier_test("a block ends with its result when the function that removes the approval fails or is no function", "echo ran", function()
+  child.lua("local set = entries.approve_call function entries.approve_call(...) set(...) return function() error('no removal') end end")
+  begin_run("")
+  finished()
+  T.eq({ 1, false }, { select(2, text():gsub(": ran", "")), child.lua("return is_running()") })
+  lacks(said(), "no removal")
+  child.lua("local set = _G.approve_call function entries.approve_call(...) set(...) return true end")
+  begin_run("")
+  finished()
+  T.eq({ 1, false }, { select(2, text():gsub(": ran", "")), child.lua("return is_running()") })
+  T.eq(2, child.lua("return _G.verdicts"))
+end)
+
+classifier_test("a block that fails before Straps asks leaves no approval", "echo ran > ran", function()
+  child.lua([[registry.define({ name = "tool.bash", kind = "tool", source = "return function() return 'other' end", capability = "exec" },
+    { scope = vim.fn.bufnr("a.org") })]])
+  begin_run("")
+  finished()
+  T.eq(false, made("ran"))
+  T.eq({ 1, 0 }, child.lua("return allowances()"))
+  T.eq(0, child.lua("return _G.verdicts"))
+end)
+
+classifier_test("a stop while an earlier guard waits removes the approval at once", "echo ran > ran", function()
+  begin_run("longwait")
+  T.eq({ 1, 1 }, child.lua("vim.wait(100) return allowances()"))
+  act("run_stop", 2)
+  T.eq({ 1, 0 }, child.lua("return allowances()"))
+  T.eq(true, wait("return _G.seen_grants.waited ~= nil", 4000))
+  child.lua("vim.wait(300)")
+  T.eq(false, made("ran"))
+end)
+
+classifier_test("after a stop, a guard that returns later does not bring the block to straps-classifier", "echo ran > ran", function()
+  begin_run("short")
+  child.lua("vim.wait(100)")
+  act("run_stop", 2)
+  T.eq(true, wait("return _G.seen_grants.waited ~= nil", 4000))
+  child.lua("vim.wait(300)")
+  T.eq({ 0, 0 }, child.lua("return { _G.verdicts, _G.most }"))
+  T.eq(false, made("ran"))
+end)
+
+child.stop()

@@ -150,6 +150,33 @@ test("moving through time and spans", function()
   T.eq(true, has("Wednesday 3 February 2027"))
 end)
 
+test("agenda keys work after a pause between them", function()
+  local function shown(pressed, pauses)
+    start({ ["a.org"] = { "* TODO one", "SCHEDULED: " .. day(0), "* TODO two", "SCHEDULED: " .. day(1), "* TODO old :ARCHIVE:", "SCHEDULED: " .. day(0),
+      "* DONE did", "CLOSED: " .. day(0, "09:00"):gsub("<", "["):gsub(">", "]") } })
+    keys(":Org agenda 3<CR>")
+    at("two")
+    settle()
+    local before = { child.text(), child.cursor() }
+    child.lua("vim.o.timeoutlen = ...", pauses and 20 or 1000)
+    for key in pressed:gmatch(pauses and "." or ".+") do child.type(key, pauses and 80 or 30) end
+    local is_waiting = vim.rpcrequest(child.channel, "nvim_get_mode").blocking
+    if is_waiting then child.type("<Esc>") end
+    child.lua("vim.o.timeoutlen = 1000")
+    settle()
+    local after = { child.text(), child.cursor() }
+    local mode = child.lua("return vim.api.nvim_get_mode().mode")
+    keys("<Esc>")
+    child.lua("vim.cmd('silent! only') vim.cmd('silent! %bwipeout!')")
+    return { is_waiting = is_waiting, mode = mode, after = after }, not vim.deep_equal(before, after)
+  end
+  for _, pressed in ipairs({ "vd", "vw", "vm", "vy", "va", "vl" }) do
+    local expected, has_effect = shown(pressed, false)
+    T.eq({ pressed, true }, { pressed, has_effect })
+    T.eq({ pressed, expected }, { pressed, (shown(pressed, true)) })
+  end
+end)
+
 test("filters, archives and finished work", function()
   start({ ["a.org"] = { "* TODO one :x:", "* TODO two :y:", "* TODO old :ARCHIVE:", "* DONE did", "CLOSED: " .. day(0, "09:00"):gsub("<", "["):gsub(">", "]") } })
   keys(":Org tasks<CR>")
@@ -843,6 +870,64 @@ test("the part for agents is drawn by its own module", function()
     package.loaded["straps-org.lanes"] = usual
     return { given, vim.tbl_map(function(row) return row.chunks[1][1] end, rows) }
   ]=]))
+end)
+
+test("the agenda shows what ran without you until you remove or open it", function()
+  start({ ["work.org"] = { "* TODO Update", ":PROPERTIES:", ":ID: update", ":END:", "* TODO Other" } })
+  child.lua([[
+    local results = require("straps-org.results")
+    _G.removed = 0
+    assert(results.add({ at = 1, id = "update", title = "Update", result = "done", tokens = 70, refused = 1, unanswered = 2, texts = {} }))
+    assert(results.add({ at = 2, id = "gone", title = "Gone", result = "not started", texts = { "its folder is not there" } }))
+    assert(results.add({ at = 3, id = "other", title = "Other", result = "stopped", texts = {}, note = "Five\nlines" }))
+  ]])
+  keys(":Org agenda day<CR>")
+  settle()
+  T.eq(true, has("Ran without you") and has("done  70 tokens, 1 refused call, 2 unanswered questions") and has("its folder is not there")
+    and has("Its note was not written. Y copies it: Five lines"))
+  child.lua("require('straps-org.agenda').commands.agents()")
+  settle()
+  T.eq({ true, true }, { has("no agent is at work"), has("Ran without you") })
+  child.lua("require('straps-org.agenda').commands.tasks('')")
+  settle()
+  T.eq(false, has("Ran without you"))
+  keys(":Org agenda day<CR>")
+  settle()
+  at("Y copies it")
+  keys("Y")
+  T.eq("Five\nlines", child.lua("return vim.fn.getreg('\"')"))
+  at("its folder is not there")
+  keys("<CR>")
+  settle()
+  T.eq(true, has("Gone"))
+  keys(":vsplit<CR>:enew<CR><C-w>p")
+  at("its folder is not there")
+  keys("<Tab>")
+  settle()
+  T.eq(true, child.lua("return vim.api.nvim_get_current_line():find('its folder is not there', 1, true) ~= nil"))
+  keys("<C-w>p:close<CR>")
+  keys("x")
+  settle()
+  T.eq(false, has("Gone"))
+  keys(":vsplit<CR>:enew<CR><C-w>p")
+  at("70 tokens")
+  child.lua("_G.from = vim.api.nvim_get_current_win()")
+  keys("<Tab>")
+  settle()
+  T.eq({ true, "* TODO Update" }, { child.lua("return vim.api.nvim_get_current_win() ~= from"),
+    child.lua("return vim.api.nvim_get_current_line()") })
+  child.lua([[
+    assert(require("straps-org.results").add({ at = 1, id = "update", title = "Update", result = "done", tokens = 70, texts = {} }))
+  ]])
+  keys("<C-w>p<C-w>o")
+  keys(":Org agenda day<CR>")
+  settle()
+  at("70 tokens")
+  keys("<CR>")
+  settle()
+  T.eq({ "* TODO Update", 1 }, { child.lua("return vim.api.nvim_get_current_line()"),
+    child.lua("return #require('straps-org.results').list()") })
+  child.lua("for _, each in ipairs(require('straps-org.results').list()) do require('straps-org.results').remove(each) end")
 end)
 
 test("no line is wider than the window at any width", function()

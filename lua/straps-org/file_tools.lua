@@ -1,5 +1,6 @@
 local config = require("straps-org.config")
 local disk = require("straps-org.disk")
+local edit = require("straps-org.edit")
 local file_limits = require("straps-org.file_limits")
 local messages = require("straps-org.messages")
 local paths = require("straps-org.paths")
@@ -12,15 +13,16 @@ local ONE_FILE = { write_file = true, edit_file = true, patch_file = true, bulk_
 local PREVIEWED = { write_file = true, edit_file = true, patch_file = true }
 local WHOLE_FILES = { delete_file = true, delete_files = true, move_file = true, move_files = true }
 local ORG_WITH_FILE = { org_edit = true, org_patch = true, org_update = true, org_insert = true, org_move = true, org_capture = true }
-local NESTING = { capture = "tool", pipe = "to" }
-local ADVICE = "Only the user changes TOOLS, MODEL, BUDGET, DEPENDS and CHECK of a heading, the #+PROPERTY lines for them and #+SETUPFILE. "
-  .. "Leave these lines as they are, or ask the user."
+local NESTING = { capture = { "tool" }, pipe = { "to" }, tee = { "tool", "to" }, peek = { "tool" } }
+local ADVICE = "Only the user changes TOOLS, MODEL, BUDGET, DEPENDS, CHECK and AUTOSTART of a heading, SCHEDULED and DEADLINE of a heading "
+  .. "with AUTOSTART, the #+PROPERTY lines for these names and #+SETUPFILE. Leave these lines as they are, or ask the user."
 local MORE = {
   { "#+SETUPFILE", "" },
   { "inherits", " Leave the heading where it is, or choose a place with the same limits." },
   { "the ID of", " Keep the ID of this heading too." },
   { "DEPENDS", " org_insert adds new steps with DEPENDS." },
-  { "", " Leave TOOLS, MODEL, BUDGET and CHECK out of new headings." },
+  { "the dates of", " org_update with the state DONE moves a repeated date." },
+  { "", " Leave TOOLS, MODEL, BUDGET, CHECK and AUTOSTART out of new headings." },
 }
 local TWO_EDITS = " If you remove or rename one heading and add another, use two edits."
 local EARLIER = "an earlier call of the same answer can still change this file"
@@ -241,7 +243,9 @@ local function lines_at(path)
   return disk_text(path)
 end
 
-local function nested_tool(call) return NESTING[call.tool] and call.input[NESTING[call.tool]] ~= nil end
+local function nested_tool(call)
+  return vim.iter(NESTING[call.tool] or {}):any(function(key) return call.input[key] ~= nil end)
+end
 
 local function can_change(call) return call.is_guarded or call.category == "edit" or call.category == "delete" or nested_tool(call) end
 
@@ -492,8 +496,19 @@ local function follow_phase(session)
   vim.cmd(("call dictwatcheradd(getbufvar(%d, ''), 'straps_phase', " .. callback .. ")"):format(session, session))
 end
 
+local function held_problem(session, tool, input)
+  for _, each in ipairs(sessions.path_arguments(session, tool, input)) do
+    local name = full_path(each)
+    local path = name and guarded(name, loaded_buf(paths.resolve(name) or ""))
+    local reason = path and edit.held(path)
+    if reason then return reason end
+  end
+end
+
 function M.before(session, tool, category, input, ctx)
   if not is_guarded_tool(tool, category, input) then return nil end
+  local held = held_problem(session, tool, input)
+  if held then return ("%s. Nothing was changed. Do other work first, and try this call again later."):format(held) end
   local state = is_gating(session) and states[session] or { waiting = {} }
   local problem, path = whole_file_problem(state, tool, category, input)
   if not problem then problem, path = known_problem(state, session, tool, input, ctx) end

@@ -103,7 +103,7 @@ T.test("an agent cannot move a heading to a place that limits it less", function
   local result, problem = within(archive, { op = "archive", at = at("P", "H") }, agent)
   T.eq({ "protected", 'an agent cannot move "H" there, because TOOLS would limit it less' }, { result, problem.message })
   T.eq(true, (within("#+ARCHIVE: ::* Old\n* H" .. read, { op = "archive", at = at("H") }, agent)):find("* Old\n** H\n", 1, true) ~= nil)
-  for _, name in ipairs({ "TOOLS", "MODEL", "BUDGET", "DEPENDS", "CHECK" }) do
+  for _, name in ipairs({ "TOOLS", "MODEL", "BUDGET", "DEPENDS", "CHECK", "AUTOSTART" }) do
     local line = "\n#+PROPERTY: " .. name .. " x"
     T.eq({ name, "protected" }, { name, reason("* A" .. line .. "\n* B", "* C", at("A")) })
     T.eq({ name, "protected" }, { name, reason("* A" .. line .. "\n* B" .. line, "* C", at("A")) })
@@ -222,4 +222,17 @@ T.test("an agent moves a heading that is given to an agent without a change of i
   T.eq({ "* B" .. open, "* X" .. open .. "\n" .. given }, vim.list_slice({ between(given .. "\n* B" .. open, "* X" .. open, { op = "refile", at = { id = "a1" } }, context) }, 1, 2))
   local archived, result = within("#+ARCHIVE: ::* Old\n" .. given:gsub("%* A", "* TODO A"), { op = "archive", at = { id = "a1" } }, context)
   T.eq({ true, "TODO" }, { archived:find(":AGENT: Fix 7k2m\n:AGENT_REQUESTS: 3\n", 1, true) ~= nil, result.state })
+end)
+
+T.test("during an approved run its heading is not moved, and nothing is moved into it", function()
+  local given, context = "* A\n:PROPERTIES:\n:ID: a1\n:END:\ntext\n** B\n* C", { agent = true, assigned = { a1 = { is_fixed = true } } }
+  local words = 'an agent cannot change "A" or what is below it during this run. Only state and note of org_update are allowed'
+  for index, case in ipairs({
+    { given, "* X", { op = "refile", at = { id = "a1" } } }, { given, "* X", { op = "refile", at = at("A", "B") } },
+    { "* X\n* Y", given, { op = "refile", at = at("X"), to = { id = "a1" }, place = "last" } },
+  }) do
+    local reason, problem = between(case[1], case[2], case[3], context)
+    T.eq({ index, "protected", words }, { index, reason, problem.message })
+  end
+  T.eq("* X\n* C", (select(2, between(given, "* X", { op = "refile", at = at("C") }, context))))
 end)

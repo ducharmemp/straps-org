@@ -692,6 +692,10 @@ local function change_file(ctx, request, rename)
   return result
 end
 
+local function only_state_and_note(request)
+  return request.transfer == nil and vim.iter(request.operations or {}):all(require("straps-org.batch").is_state_or_note)
+end
+
 local function apply(tool, ctx, request, id_check, place, rename)
   local used
   request.actor, request.save_modified = { kind = "agent", session = ctx.bufnr }, true
@@ -712,6 +716,11 @@ local function apply(tool, ctx, request, id_check, place, rename)
     if not result then refuse("Not done: the run was stopped.") end
     if result.ok then return result end
     if used then refuse(used) end
+    local id = place and place.heading and parse.property(parse.properties(place.entry.outline, place.heading), "ID")
+    if result.reason == "elsewhere" and only_state_and_note(request) and id
+      and require("straps-org.agents").keep(ctx.bufnr, id, request.operations) then
+      refuse(("Kept: %s. The run writes this state and this note when it ends. Do not repeat the call."):format(result.message))
+    end
     if not wanted then refuse_for(result, place and place.path or request.file, place, ctx, tool) end
     if questions == MAX_QUESTIONS then refuse("Not done: the user was asked too often about this change. " .. NEXT.denied) end
     questions = questions + 1

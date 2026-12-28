@@ -232,7 +232,7 @@ for _, size in ipairs({ { 120, 45 }, { 80, 24 } }) do
 
   test("a request that is too long opens a window, as the text says" .. at, function()
     R.to("Give a heading to an agent")
-    one_agent((NOTE .. " "):rep(6), true)
+    one_agent("Org files are good for keeping notes, tasks and dates.\n" .. ("One more line.\n"):rep(8), true)
     R.press(":w<CR>")
     R.to("Run a plan")
     plan("- Blackbird, common in gardens\n- Robin, small with a red breast\n- Sparrow, lives near houses\n- Swift",

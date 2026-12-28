@@ -11,6 +11,12 @@ function M.start(T, width, height)
       child.keys("<C-\\><C-n>")
       child.lua([[
         vim.ui.input, vim.ui.select = _G.old_input or vim.ui.input, _G.old_select or vim.ui.select
+        vim.fn.getcharstr, vim.o.timeoutlen = _G.old_getcharstr or vim.fn.getcharstr, 1000
+        for _, mode in ipairs({ "n", "i", "o" }) do
+          for _, each in ipairs(vim.api.nvim_get_keymap(mode)) do
+            if each.desc == "test" then vim.keymap.del(mode, each.lhs) end
+          end
+        end
         for _, win in ipairs(vim.api.nvim_list_wins()) do
           if vim.api.nvim_win_get_config(win).relative ~= "" then pcall(vim.api.nvim_win_close, win, true) end
         end
@@ -54,6 +60,15 @@ function M.start(T, width, height)
     child.at(line or 1, col or 0)
   end
   function H.keys(...) for _, each in ipairs({ ... }) do child.keys(each) end end
+  function H.map(mode, keys, to) child.lua("local mode, keys, to = ... vim.keymap.set(mode, keys, to, { desc = 'test' })", mode, keys, to) end
+  function H.keys_after_timeout(...)
+    child.lua("vim.o.timeoutlen = 20")
+    for _, each in ipairs({ ... }) do child.type(each, 80) end
+    local is_waiting = vim.rpcrequest(child.channel, "nvim_get_mode").blocking
+    if is_waiting then child.type("<Esc>") end
+    child.lua("vim.o.timeoutlen = 1000")
+    if is_waiting then error("Neovim still waits for a key after " .. table.concat({ ... }), 2) end
+  end
   function H.settle(time) child.lua("vim.wait(...)", time or 60) end
   function H.answer(...)
     child.lua([[

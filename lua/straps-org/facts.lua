@@ -78,7 +78,9 @@ local function plan_of(facts, outline, heading, path_of)
     local words, is_step = plan.words(facts.id, outline, heading, type(path_of) == "function" and path_of() or path_of)
     if is_step then return words end
   end
-  return facts.depends and require("straps-org.depends").words(outline, heading) or nil
+  local due = facts.autostart and require("straps-org.schedule").words(facts.autostart, facts.id, outline, heading,
+    type(path_of) == "function" and path_of() or path_of)
+  return due or facts.depends and require("straps-org.depends").words(outline, heading) or nil
 end
 
 function M.of(outline, heading)
@@ -86,7 +88,7 @@ function M.of(outline, heading)
   if heading.state then facts.look, facts.word = look.of(heading), look.word(heading) end
   local properties = parse.properties(outline, heading)
   facts.agent, facts.effort = parse.property(properties, "AGENT"), parse.property(properties, "EFFORT")
-  facts.depends = parse.property(properties, "DEPENDS") ~= nil
+  facts.depends, facts.autostart = parse.property(properties, "DEPENDS") ~= nil, (parse.property(properties, "AUTOSTART"))
   facts.identify = function() facts.id = parse.property(properties, "ID") or false end
   if facts.agent then facts.title = address.title(heading) end
   facts.check_seam = function() return mend.is_sewn(outline, heading, facts.id) end

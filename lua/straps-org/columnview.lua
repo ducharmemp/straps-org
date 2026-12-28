@@ -564,6 +564,12 @@ local function context_here(view)
   return ctx, position, view.list[view.field], view.columns[view.field]
 end
 
+function M.place_here()
+  local view = views[api.nvim_get_current_buf()]
+  local heading = view and view.entry.outline.headings[position_here(view)]
+  return heading and { path = view.entry.path, address = address.of(view.entry.outline, heading) } or nil
+end
+
 local OWN = { TODO = "state", PRIORITY = "priority", TAGS = "tags", ALLTAGS = "tags", SCHEDULED = "schedule", DEADLINE = "deadline" }
 local EDITABLE = { ITEM = true, CATEGORY = true }
 

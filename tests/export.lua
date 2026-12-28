@@ -138,8 +138,15 @@ local function program(...)
   return path
 end
 
+local function pdflatex(...)
+  local path = vim.fn.tempname() .. "/pdflatex"
+  vim.fn.mkdir(vim.fs.dirname(path), "p")
+  assert(vim.uv.fs_rename(program(...), path))
+  return path
+end
+
 T.test("a PDF asks once per file whether the user trusts it", function()
-  setup({ export = { pandoc = program("exit 7") } })
+  setup({ export = { pandoc = program("exit 7"), latex = pdflatex("exit 7") } })
   local trust = require("straps-org.trust")
   T.eq(vim.fn.stdpath("state") .. "/straps-org/trusted.json", trust.place())
   local here = folder .. "/trust"
@@ -2164,7 +2171,7 @@ test("without the programs a PDF becomes a page to print", function()
 end)
 
 test("only the answer of the user makes a PDF", function()
-  H.begin({ ["a.org"] = "* One\ntext" }, ("{ export = { pandoc = %q } }"):format(program("exit 7")))
+  H.begin({ ["a.org"] = "* One\ntext" }, ("{ export = { pandoc = %q, latex = %q } }"):format(program("exit 7"), pdflatex("exit 7")))
   H.edit("a.org", 1)
   child.lua("vim.fn.confirm = nil _G.asked = {} _G.real = vim.fn.confirm vim.fn.confirm = function(...) table.insert(_G.asked, (...)) return _G.real(...) end")
   for at, key in ipairs({ "<Esc>", "<CR>", "c" }) do
@@ -2189,7 +2196,7 @@ test("only the answer of the user makes a PDF", function()
   has(child.notices()[1], "save the file first")
 end)
 
-test("a headless export that writes nothing ends with a code", function()
+local function headless_exports()
   local here = vim.fn.tempname()
   vim.fn.mkdir(here, "p")
   vim.fn.writefile({ "* A", "x" }, here .. "/a.org")
@@ -2198,13 +2205,30 @@ test("a headless export that writes nothing ends with a code", function()
     return vim.system({ vim.v.progpath, "--headless", "-u", "NONE", "--cmd", "set noswapfile rtp^=" .. vim.fn.fnameescape(vim.o.runtimepath:match("^[^,]+")),
       "+runtime plugin/straps-org.lua", "+lua require('straps-org').setup(" .. options .. ")", here .. "/a.org", "+set filetype=org", ... }):wait(20000)
   end
+  return here, code_of
+end
+
+test("a headless export that writes nothing ends with a code", function()
+  local here, code_of = headless_exports()
+  T.eq({ 0, 0 }, { code_of("+Org export html", "+qa").code, code_of("+qa").code })
+  T.eq({ 0, 0, 1 }, { code_of("+Org export up", "+qa").code, code_of("+Org export html buffer", "+qa").code,
+    code_of("+Org export html", "+Org export nothing", "+qa").code })
+  local unnamed = code_of("+Org export", "+qa")
+  has(unnamed.stderr, "there is no window to choose a format in, so name it, as in :Org export html. The formats are docx, html, ics,")
+  T.eq(1, unnamed.code)
+  vim.fn.delete(here .. "/a.html")
+  vim.fn.mkdir(here .. "/a.html")
+  T.eq({ 1, 0 }, { code_of("+Org export html", "+qa").code,
+    code_of("+Org export html", "+call delete('" .. here .. "/a.html', 'd')", "+Org export html", "+qa").code })
+end)
+
+test("a headless export that writes nothing ends with a code, with pandoc and pdflatex", function()
+  if not has_both then T.leave_out("pandoc or pdflatex is missing") end
+  local here, code_of = headless_exports()
   local WAIT = "+lua vim.wait(20000, function() return vim.uv.fs_stat('" .. here .. "/a.tex') end, 20) vim.wait(50)"
   local out = code_of("+Org export pdf", "+qa")
   has(out.stderr, "Make the PDF once in a Neovim with a window")
-  T.eq({ 1, 0, 0, 1, 0 }, { out.code, code_of("+Org export html", "+qa").code, code_of("+qa").code, code_of("+Org export docx", "+qa").code,
-    code_of("+Org export tex", WAIT, "+qa").code })
-  T.eq({ 0, 0, 1 }, { code_of("+Org export up", "+qa").code, code_of("+Org export html buffer", "+qa").code,
-    code_of("+Org export html", "+Org export nothing", "+qa").code })
+  T.eq({ 1, 1, 0 }, { out.code, code_of("+Org export docx", "+qa").code, code_of("+Org export tex", WAIT, "+qa").code })
   local LATER = "+lua for _, name in ipairs({ 'VimLeavePre', 'VimLeave' }) do vim.api.nvim_create_autocmd(name, "
     .. "{ callback = function() io.stderr:write('<' .. name .. '>') end }) end"
   local ENDED = "Neovim ended before the export finished, so nothing was written"
@@ -2218,9 +2242,6 @@ test("a headless export that writes nothing ends with a code", function()
   lacks(waited.stderr, ENDED)
   has(waited.stderr, "a.docx")
   T.eq({ 0, 1, 1, 3 }, { waited.code, failed.code, early.code, code_of("+Org export pdf", "+cq 3").code })
-  local unnamed = code_of("+Org export", "+qa")
-  has(unnamed.stderr, "there is no window to choose a format in, so name it, as in :Org export html. The formats are docx, html, ics,")
-  T.eq(1, unnamed.code)
   local without = code_of("+lua require('straps-org.config').options().export.latex = '/none/pdflatex'", "+Org export pdf", "+qa")
   has(without.stderr, "PDF needs pdflatex")
   lacks(without.stderr, "Write a web page instead")
@@ -2229,10 +2250,6 @@ test("a headless export that writes nothing ends with a code", function()
     "+lua vim.wait(1000)", "+qa")
   lacks(refused.stderr, ENDED)
   T.eq(1, refused.code)
-  vim.fn.delete(here .. "/a.html")
-  vim.fn.mkdir(here .. "/a.html")
-  T.eq({ 1, 0 }, { code_of("+Org export html", "+qa").code,
-    code_of("+Org export html", "+call delete('" .. here .. "/a.html', 'd')", "+Org export html", "+qa").code })
 end)
 
 test("the export menu writes files, asks before it replaces, and takes one heading", function()

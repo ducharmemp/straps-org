@@ -415,21 +415,35 @@ local function shifted(stamps, now)
   return kept, values
 end
 
+local function dates_lost_by_repeat(section)
+  local dropped = {}
+  for _, entry in ipairs(section.planning_entries) do
+    local value = entry.name == "scheduled" and entry.date
+    if value then
+      if not value.active or value.repeater ~= nil or value.stop ~= nil and value.stop.repeater ~= nil then return nil end
+      dropped[#dropped + 1] = date.format(value)
+    end
+  end
+  return #dropped > 0 and dropped or nil
+end
+
+function M.repeating_dates(outline, heading)
+  local section, drawer = parse.section(outline, heading), M.log_drawer(outline, outline.settings, heading)
+  local out = {}
+  for _, stamp in ipairs(vim.list_extend(title_stamps(heading), body_stamps(outline.lines, section, drawer))) do
+    if repeats(stamp.date) then out[#out + 1] = stamp.date end
+  end
+  return out, #out > 0 and dates_lost_by_repeat(section) ~= nil
+end
+
 local function derive_repeat(outline, settings, job, now)
   local heading, section, lines = job.heading, job.section, outline.lines
   local body, body_values = shifted(body_stamps(lines, section, job.drawer), now)
   local title, title_values = shifted(title_stamps(heading), now)
   local planning, dates = {}, vim.list_extend(vim.list_slice(title_values), body_values)
   if #dates == 0 then return false end
-  local dropped, kept = {}, false
-  for _, entry in ipairs(section.planning_entries) do
-    local value = entry.name == "scheduled" and entry.date
-    if value then
-      kept = kept or not value.active or value.repeater ~= nil or value.stop ~= nil and value.stop.repeater ~= nil
-      dropped[#dropped + 1] = date.format(value)
-    end
-  end
-  if #dropped > 0 and not kept then planning.scheduled, job.dropped = false, dropped end
+  job.dropped = dates_lost_by_repeat(section)
+  if job.dropped then planning.scheduled = false end
   table.sort(dates, function(a, b) return date.minutes(a) < date.minutes(b) end)
   job.next_date = date.format(dates[1])
   job.shift = #body > 0
@@ -635,6 +649,29 @@ function M.note(outline, settings, heading, text, now, kind)
   local drawer = log_drawer(outline, settings, heading, {})
   local hunk = log_hunk(outline, heading, parse.section(outline, heading), { entry }, now, texts, drawer)
   return finish(outline, settings, { hunk }, { heading }, { [heading] = texts }, {}), {}
+end
+
+function M.log_drawer(outline, settings, heading) return log_drawer(outline, settings, heading, {}) end
+
+local HEADERS = { "^Note taken on ", "^Refiled on ", '^State "', "^CLOSING NOTE ", '^Rescheduled from "', '^Not scheduled, was "',
+  '^New deadline from "', '^Removed deadline, was "' }
+
+local function date_of_entry(text)
+  if not vim.iter(HEADERS):any(function(header) return text:find(header) ~= nil end) then return nil end
+  local found
+  for stamp in text:gmatch("%[%d%d%d%d%-[^%[%]]*%]") do found = date.at(stamp, 0) or found end
+  return found and found.valid ~= false and not found.active and date.format(found) or nil
+end
+
+function M.newest_note(outline, heading, name)
+  local drawer = find_drawer(parse.section(outline, heading), name)
+  for _, node in ipairs(drawer and drawer.children or {}) do
+    for _, item in ipairs(node.type == "list" and node.children or {}) do
+      if item.end_row > item.row + 1 then
+        return { row = item.row, date = date_of_entry(outline.lines[item.row + 1]:sub(item.content + 1)) }
+      end
+    end
+  end
 end
 
 function M.is_running(outline, section) return #running_clocks(outline, section) > 0 end

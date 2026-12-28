@@ -511,7 +511,7 @@ test("a name in TOOLS stops counting when the tool gets another category", funct
     return { held.tools, held.problems, out, read("code").problems, read("nosuch").problems }
   ]=])
   T.eq({ { look = "read", change = "edit" }, {}, { true, true, false, false, true },
-    { '"T": TOOLS cannot allow code, because an agent with it can change its own limits' }, { '"T": TOOLS has the unknown word nosuch' } }, out)
+    {}, { '"T": TOOLS has the unknown word nosuch' } }, out)
 end)
 
 test("usage that was not seen makes the total a lower bound", function()

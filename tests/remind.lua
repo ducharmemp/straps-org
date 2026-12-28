@@ -149,6 +149,35 @@ test("the run for cron says that files were not read", function()
   T.eq({ 0, true }, { result.code, result.stderr:find("reminders can be missing: not all Org files are read yet", 1, true) ~= nil })
 end)
 
+test("the run for cron prints a reminder when the program for it fails or does not end", function()
+  local folder = vim.fn.tempname()
+  for _, name in ipairs({ "bin", "org", "home", "run" }) do vim.fn.mkdir(folder .. "/" .. name, "p", "0700") end
+  local root, shell, sleep = vim.fs.dirname(vim.fs.dirname(vim.fs.abspath(arg[0]))), vim.fn.exepath("sh"), vim.fn.exepath("sleep")
+  local lines = {}
+  for minute = 0, 2 do
+    vim.list_extend(lines, { "* TODO Now", os.date("!SCHEDULED: <%Y-%m-%d %a %H:%M>", os.time() + 60 * minute) })
+  end
+  vim.fn.writefile(lines, folder .. "/org/a.org")
+  local function printed(body)
+    vim.fn.writefile({ "#!" .. shell, body }, folder .. "/bin/notify-send")
+    vim.uv.fs_chmod(folder .. "/bin/notify-send", 493)
+    local env = { PATH = folder .. "/bin", HOME = folder .. "/home", XDG_RUNTIME_DIR = folder .. "/run", FOLDER = folder,
+      DBUS_SESSION_BUS_ADDRESS = "unix:path=" .. folder .. "/none", TZ = "UTC0" }
+    for _, name in ipairs({ "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME" }) do
+      env[name] = folder .. "/" .. name
+    end
+    local result = vim.system({ vim.v.progpath, "--headless", "-u", "NONE", "-i", "NONE", "--cmd", "set rtp^=" .. vim.fn.fnameescape(root),
+      ("+lua require('straps-org').setup({ files = { %q }, notebooks = %q, remind = { before = { 0 } } }) "
+        .. "local remind = require('straps-org.remind') remind.LONGEST_WAIT = 500 remind.cron()"):format(
+          folder .. "/org", folder .. "/b") },
+      { env = env, clear_env = true }):wait(8000)
+    T.eq({ body, 0 }, { body, result.code })
+    return result.stdout:find("Now", 1, true) ~= nil
+  end
+  T.eq({ true, true, false }, { printed("exit 1"), printed("exec " .. sleep .. " 3"), printed(": > \"$FOLDER/sent\"") })
+  T.eq(true, vim.uv.fs_stat(folder .. "/sent") ~= nil)
+end)
+
 test("the run for cron ends when it fails", function()
   local folder = vim.fn.tempname()
   vim.fn.mkdir(folder, "p")

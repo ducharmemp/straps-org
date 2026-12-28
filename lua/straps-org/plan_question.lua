@@ -22,11 +22,11 @@ local PLAN_SENTENCE = "This heading is part of a plan. When the work is complete
   .. "with org_update. If you cannot complete it, leave the state as it is and say why."
 local READ_SENTENCE = "Before you begin, read these earlier headings with org_read. Their states say what was finished:"
 
-local NETWORK = "A step before this one can use the network, and this step can run commands. Harmful text from the network could make it "
-  .. "run a harmful command"
+local NETWORK = "A step before this one can use the network, and this step can run commands or Lua code. Harmful text from the "
+  .. "network could make it run harmful commands or code"
 
 local CHANGES = "Agents of this plan can change files that the check runs, such as a Makefile or tests. These commands then run without "
-  .. "a question, also if TOOLS do not allow exec"
+  .. "a question, also if TOOLS do not allow exec or lua"
 
 local UNPROVED = "it is done and still has an agent, and no passed check is known. %s takes it back and keeps this DONE. To try again, set "
   .. "it to TODO as well"
@@ -513,17 +513,18 @@ local function warnings_of(plan, step)
   if #step.names > 0 and not limits.permits(held, "org_read") then
     out[#out + 1] = steps.warning("TOOLS do not allow org_read, so it cannot read earlier results")
   end
+  local function runs_code(tools) return limits.includes(tools, "exec") or limits.includes(tools, "lua") end
   local function reaches_network(each)
     local before = limits.read(plan.outline, each.heading)
-    return limits.includes(before, "net") or limits.includes(before, "exec")
+    return limits.includes(before, "net") or runs_code(before)
   end
-  if limits.includes(held, "exec") and vim.iter(step.names):any(reaches_network) then
+  if runs_code(held) and vim.iter(step.names):any(reaches_network) then
     out[#out + 1] = steps.warning(NETWORK)
   end
   return out
 end
 
-local CHANGES_FILES = { edit = true, delete = true, exec = true }
+local CHANGES_FILES = { edit = true, delete = true, exec = true, lua = true }
 
 local function may_change_files(plan, last)
   for _, heading in ipairs(plan.order) do
@@ -780,7 +781,9 @@ local function compose(request, armed)
   end
   plan.rows = rows_of(plan)
   plan.does = first_line(plan)
-  plan.print = { plan.does, plan.rows, vim.tbl_map(function(step) return { step.id, step.view.message, step.copy } end, plan.steps) }
+  local function signature_of(holder) return holder and holder.check and holder.check.signature or false end
+  plan.print = { plan.does, plan.rows, vim.tbl_map(function(step) return { step.id, step.view.message, step.copy } end, plan.steps),
+    { signature_of(plan.checks or plan.kept), signature_of(plan.repeats), vim.tbl_map(signature_of, plan.steps) } }
   return plan
 end
 

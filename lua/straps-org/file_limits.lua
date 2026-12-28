@@ -4,10 +4,11 @@ local config = require("straps-org.config")
 local depends = require("straps-org.depends")
 local limits = require("straps-org.limits")
 local parse = require("straps-org.parse")
+local records = require("straps-org.records")
 
 local M = {}
 
-local PROTECTED = { TOOLS = true, MODEL = true, BUDGET = true, DEPENDS = true, CHECK = true }
+local PROTECTED = { TOOLS = true, MODEL = true, BUDGET = true, DEPENDS = true, CHECK = true, AUTOSTART = true }
 local INHERITED = { "TOOLS", "MODEL", "BUDGET" }
 local NAMES = vim.tbl_keys(PROTECTED)
 local NONE = {}
@@ -192,6 +193,7 @@ local function compare(before, after, from, to)
   local ok, problem = pcall(function()
     batch.check_settings(old, new, "the file")
     check(old, new)
+    batch.check_fixed(old, new, records.by_id(), true)
   end)
   if ok then return nil end
   if type(problem) ~= "table" then error(problem, 0) end

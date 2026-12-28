@@ -3,7 +3,7 @@ local M = {}
 local FIELDS = {
   session = true, file = true, id = true, name = true, limits = true, before = true, usage = true, phase = true, last_state = true,
   has_ended = true, is_busy = true, started = true, finished = true, clock_start = true, reason = true,
-  leaves = true, moved_to = true,
+  leaves = true, moved_to = true, is_fixed = true,
 }
 
 local open, closed, earlier = {}, {}, {}
@@ -20,6 +20,12 @@ end
 function M.all()
   local out = vim.tbl_values(open)
   table.sort(out, function(a, b) return a.session < b.session end)
+  return out
+end
+
+function M.by_id()
+  local out = {}
+  for _, record in ipairs(M.all()) do out[record.id] = record end
   return out
 end
 

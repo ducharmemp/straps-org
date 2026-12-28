@@ -39,12 +39,7 @@ end
 local function write(files)
   local place, known = M.place(), read() or {}
   for _, file in ipairs(files) do if not vim.list_contains(known, file) then known[#known + 1] = file end end
-  if not pcall(vim.fn.mkdir, vim.fs.dirname(place), "p", "0700") then return false end
-  local beside = ("%s.%d.%s"):format(place, vim.uv.os_getpid(), vim.uv.hrtime())
-  if not disk.write(beside, vim.json.encode({ files = known }), nil, true, 384) then return false end
-  if vim.uv.fs_rename(beside, place) then return true end
-  vim.uv.fs_unlink(beside)
-  return false
+  return disk.replace(place, vim.json.encode({ files = known })) == true
 end
 
 function M.add(files)

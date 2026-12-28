@@ -572,7 +572,7 @@ T.test("an agent can write DEPENDS only at headings that its insert operation ma
     { text = { hunks = { { old = "* TODO B", new = "* TODO B\n" .. table.concat(step("C", "a1", "c1"), "\n") } } } },
     { { op = "delete", at = at("A") }, { op = "insert", at = at("B"), place = "after", lines = step("A", "user", "a2") } },
   }) do T.eq({ each, "protected" }, { each, (run(own, each, agent)) }) end
-  for _, name in ipairs({ "TOOLS", "MODEL", "BUDGET", "CHECK" }) do
+  for _, name in ipairs({ "TOOLS", "MODEL", "BUDGET", "CHECK", "AUTOSTART" }) do
     local lines = step("C", "a1", "c1")
     table.insert(lines, 5, (":%s: read"):format(name))
     T.eq({ name, "protected" }, { name, (insert(lines)) })
@@ -960,4 +960,63 @@ T.test("a result has the state of its heading", function()
   T.eq({ "TODO", "TODO", "TODO" }, vim.tbl_map(function(each) return each.state end, results))
   _, results = run("* A", { { op = "set", at = at("A"), title = "x" } })
   T.eq(nil, results[1].state)
+end)
+
+local FIXED = table.concat({ "* P", "** TODO A <2026-01-05 Mon 03:00 +1w>", "SCHEDULED: <2026-01-05 Mon 03:00 +1w>", ":PROPERTIES:",
+  ":ID: a1", ":SEEN: <2026-01-05 Mon +1d>",
+  ":END:", ":LOGBOOK:", "- Note taken on [2026-01-04 Sun 03:00] \\\\", "  old", ":END:", "text", "- [ ] box", "*** TODO B", "below",
+    "** C", "side" }, "\n")
+
+T.test("during an approved run an agent sets a heading without a repeater to DONE, also if an old CLOSED entry goes away", function()
+  local once = "* TODO A\nSCHEDULED: <2026-01-05 Mon 03:00>\n:PROPERTIES:\n:ID: a1\n:END:\ntext"
+  local again = "* TODO A\nCLOSED: [2026-01-01 Thu 03:00] SCHEDULED: <2026-01-05 Mon 03:00 +1w>\n:PROPERTIES:\n:ID: a1\n:END:\ntext"
+  local assigned = { a1 = { is_fixed = true } }
+  local done = by_agent(once, { { op = "set", at = { id = "a1" }, state = "DONE", note = "result" } }, assigned)
+  T.eq({ true, true }, { done:find("CLOSED: [2026-01-05 Mon 10:00]", 1, true) ~= nil, done:find("  result", 1, true) ~= nil })
+  done = by_agent(again, { { op = "set", at = { id = "a1" }, state = "DONE" } }, assigned)
+  T.eq({ true, nil }, { done:find("SCHEDULED: <2026-01-12 Mon 03:00 +1w>", 1, true) ~= nil, done:find("CLOSED", 1, true) })
+  for _, raw in ipairs({ { old = "* TODO A", new = "* DONE A" },
+    { old = "SCHEDULED", new = "CLOSED: [2026-01-05 Mon 03:00] SCHEDULED" } }) do
+    T.eq("protected", select(2, by_agent(once, raw, assigned)))
+  end
+end)
+
+T.test("during an approved run an agent changes only state and notes of its heading", function()
+  local assigned = { a1 = { is_fixed = true } }
+  local a, b, c = { id = "a1" }, at("P", "A <2026-01-05 Mon 03:00 +1w>", "B"), at("P", "C")
+  local words = 'an agent cannot change "A <2026-01-05 Mon 03:00 +1w>" or what is below it during this run. Only state and note of '
+    .. 'org_update are allowed'
+  for index, wanted in ipairs({
+    { { op = "set", at = a, title = "New" } }, { { op = "set", at = a, tags = { "x" } } }, { { op = "set", at = a, priority = "A" } },
+    { { op = "set", at = a, state = "DONE", properties = { { name = "X", value = "1" } } } },
+    { { op = "set", at = a, planning = { deadline = { active = true, year = 2026, month = 2, day = 1 } } } },
+    { { op = "body", at = a, lines = { "text", "- [ ] box" } } }, { { op = "box", at = a, line = 2, value = "on" } },
+    { { op = "set", at = b, state = "DONE" } }, { { op = "set", at = b, title = "Other" } }, { { op = "body", at = b, lines = { "x" } } },
+    { { op = "insert", at = a, place = "last", lines = { "*** New" } } }, { { op = "delete", at = b } }, { { op = "delete", at = a } },
+    { { op = "move", at = c, to = b, place = "last" } }, { { op = "shift", at = a, delta = -1, whole = true } }, { { op = "delete",
+      at = at("P") } },
+    { old = "text", new = "other" }, { old = "  old", new = "  forged" }, { old = "below", new = "" }, { old = "SCHEDULED: <",
+      new = "DEADLINE: <2026-01-06 Tue> SCHEDULED: <" },
+    { old = ":ID: a1", new = ":ID: a1\n:LAST_REPEAT: [2026-01-04 Sun 03:00]" },
+  }) do
+    local problem, reason = by_agent(FIXED, wanted, assigned)
+    local is_deleted = wanted[1] and wanted[1].op == "delete" and wanted[1].at ~= b
+    T.eq({ index, "protected", is_deleted or words }, { index, reason, is_deleted or problem })
+  end
+  for index, wanted in ipairs({
+    { { op = "set", at = a, state = "DONE", note = "result" } }, { { op = "note", at = a, text = "result" } }, { { op = "note", at = b,
+      text = "result" } },
+    { { op = "set", at = c, title = "Other" } }, { { op = "insert", at = at("P"), place = "last", lines = { "** New" } } },
+      { old = "side", new = "other" },
+  }) do
+    local new, reason = by_agent(FIXED, wanted, assigned)
+    T.eq({ index, true }, { index, reason == nil and new ~= FIXED })
+  end
+  local done = by_agent(FIXED, { { op = "set", at = a, state = "DONE", note = "result" } }, assigned)
+  T.eq({ true, true }, { done:find("** TODO A <2026-01-12 Mon 03:00 +1w>\nSCHEDULED: <2026-01-12 Mon 03:00 +1w>", 1, true) ~= nil,
+    done:find("  result", 1, true) ~= nil })
+  T.eq(nil, select(2, by_agent(FIXED, { { op = "set", at = a, title = "New" } }, { a1 = {} })))
+  T.eq(true, (run(FIXED, { { op = "set", at = a, title = "New" } }, { assigned = assigned })) ~= "protected")
+  T.eq(true, (run(FIXED, { { op = "set", at = a, properties = { { name = "AGENT", value = "x" } } } }, { agent = true,
+    bookkeeping = true, assigned = assigned })) ~= "protected")
 end)

@@ -123,6 +123,55 @@ local function check_reminders()
   end
 end
 
+local function check_unattended()
+  local schedule = require("straps-org.schedule")
+  local approved, others = 0, 0
+  for _, task in ipairs(schedule.tasks()) do
+    local about = task.mode == "unattended" and task.is_open and schedule.of(task.outline, task.heading, task.path)
+    if about and about.is_approved then approved = approved + 1 elseif about then others = others + 1 end
+  end
+  if approved + others == 0 then return end
+  vim.health.info(("Approved for unattended runs: %d. Without a valid approval, so they count like ask: %d."):format(approved, others))
+  local unfit, why_not = require("straps-org.classifier").unfit(), require("straps-org.approval_question").why_not()
+  if approved > 0 and why_not then vim.health.warn(why_not .. ". Approved headings count like ask.") end
+  if approved > 0 and unfit then
+    vim.health.warn("In this Neovim no unattended run could start, because " .. unfit .. ".", { "See :help straps-org-unattended" })
+  end
+end
+
+local function check_schedule()
+  health.start("straps-org: scheduled tasks for agents")
+  local unread = require("straps-org.index").unread()
+  if unread then return health.warn("They are not known, because " .. unread .. ".", { "Run :checkhealth straps-org again" }) end
+  local ready, without_date = 0, 0
+  for _, task in ipairs(require("straps-org.schedule").tasks()) do
+    if task.problem and not task.heading.done then
+      health.warn(("%s:%d: %s. No date starts this heading."):format(shown(task.path), task.heading.row + 1, task.problem),
+        { "Write :AUTOSTART: ask or :AUTOSTART: unattended and a date that can be due, or remove the line" })
+    elseif task.mode and task.is_open and task.date and task.date.active then
+      ready = ready + 1
+    elseif task.mode and task.is_open then
+      without_date = without_date + 1
+    end
+  end
+  local help = require("straps-org.sessions").available()
+    and "An open Neovim asks you when the date comes, except at headings that are approved for unattended runs."
+    or "Nothing asks you, because Straps is missing or too old."
+  health.info(("%d open %s AUTOSTART and a SCHEDULED date. %s"):format(ready, ready == 1 and "heading has" or "headings have", help))
+  if without_date > 0 then
+    health.info(("%d open %s AUTOSTART without an active SCHEDULED date, so nothing starts there."):format(without_date,
+      without_date == 1 and "heading has" or "headings have"))
+  end
+  check_unattended()
+end
+
+local function check_timer()
+  health.start("straps-org: timer for scheduled tasks")
+  local lines, problems = require("straps-org.timer").report(true)
+  for _, each in ipairs(lines) do health.info(each) end
+  for _, each in ipairs(problems) do health.warn(each, { "See :help straps-org-timer" }) end
+end
+
 local function check_agents()
   health.start("straps-org: agents")
   local sessions = require("straps-org.sessions")
@@ -151,6 +200,8 @@ function M.check()
   check_programs()
   M.blocks()
   check_reminders()
+  check_schedule()
+  check_timer()
   check_agents()
 end
 

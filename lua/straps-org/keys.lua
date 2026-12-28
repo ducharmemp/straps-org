@@ -515,6 +515,14 @@ function M.attach(buf)
   for _, key in ipairs({ "cc", "cw", "ciw", "C", "s", "S" }) do
     map("n", key, in_cell(key, edit_here(false, true)), "change, or replace the cell")
   end
+  for rest, key in pairs({ c = "cc", w = "cw" }) do
+    if not mappings.has_global("o", rest) then
+      set("o", rest, function()
+        local is_change = vim.v.operator == "c" and vim.v.count == 0 and api.nvim_get_mode().mode == "no"
+        return is_change and covered() and "<C-\\><C-n>" .. key or rest
+      end, { expr = true, remap = true, desc = "Org: after c, replace the cell" })
+    end
+  end
   for key, each in pairs({ ih = { false, false }, ah = { false, true }, ir = { true, false }, ar = { true, true } }) do
     set({ "x", "o" }, key, function() return require("straps-org.insert").keys(each[1], each[2], vim.v.count1) end,
       { expr = true, desc = "Org: " .. (each[1] and "the heading with everything below it"

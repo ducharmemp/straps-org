@@ -1627,7 +1627,7 @@ test("protected properties and the plugin's lines are refused", function()
   local out = child.lua([=[
     write("org/work.org", ...)
     local out = {}
-    for _, name in ipairs({ "TOOLS", "MODEL", "BUDGET", "DEPENDS", "CHECK", "AGENT", "AGENT_LAST", "tools" }) do
+    for _, name in ipairs({ "TOOLS", "MODEL", "BUDGET", "DEPENDS", "CHECK", "AUTOSTART", "AGENT", "AGENT_LAST", "tools" }) do
       out[name] = update("org/work.org", 4, { properties = { [name] = "exec" } })
     end
     for _, name in ipairs(require("straps-org.config").options().usage_properties) do out[name] = update("org/work.org", 4, { properties = { [name] = "1" } }) end
@@ -1638,7 +1638,7 @@ test("protected properties and the plugin's lines are refused", function()
     local dropped = use("org_insert", { file = "work.org", text = "* A\n:PROPERTIES:\n:AGENT: s\n:END:" })
     return { out, same, dropped, content("org/work.org"), require("straps-org.config").options().usage_properties }
   ]=], WORK)
-  for _, name in ipairs(vim.list_extend({ "TOOLS", "MODEL", "BUDGET", "DEPENDS", "CHECK", "AGENT", "AGENT_LAST", "tools", "edit", "patch", "insert" }, out[5])) do
+  for _, name in ipairs(vim.list_extend({ "TOOLS", "MODEL", "BUDGET", "DEPENDS", "CHECK", "AUTOSTART", "AGENT", "AGENT_LAST", "tools", "edit", "patch", "insert" }, out[5])) do
     T.eq({ name, true }, { name, out[1][name].failed })
   end
   has(out[1].TOOLS.text, "Only the user changes this. Leave it out of the change, or ask the user to do it.")
@@ -2401,7 +2401,7 @@ child.lua([=[
   LIMITED = ...
 ]=], LIMITED)
 
-test("edit_file, write_file and patch_file cannot change the five properties, and Straps does not ask", function()
+test("edit_file, write_file and patch_file cannot change the six properties, and Straps does not ask", function()
   local function try(tool, input) return child.lua("return try('guard.org', ...)", tool, input) end
   local function replace(old, new) return { "edit_file", { old_string = old, new_string = new } } end
   local function new_heading(line) return "* TODO New\n:PROPERTIES:\n" .. line .. "\n:END:\n* Three" end
@@ -2409,7 +2409,7 @@ test("edit_file, write_file and patch_file cannot change the five properties, an
     { 'an agent cannot change TOOLS of "One"', replace(":TOOLS: read edit", ":TOOLS: exec") },
     { 'an agent cannot change TOOLS of "One"', replace(":TOOLS: read edit\n", "") },
     { 'an agent cannot change MODEL of "Two"', replace(":ID: two", ":ID: two\n:MODEL: small") },
-    { 'an agent cannot change CHECK of "New"', replace("* Three", new_heading(":CHECK: tests")), "Leave TOOLS, MODEL, BUDGET and CHECK out of new headings." },
+    { 'an agent cannot change CHECK of "New"', replace("* Three", new_heading(":CHECK: tests")), "Leave TOOLS, MODEL, BUDGET, CHECK and AUTOSTART out of new headings." },
     { 'an agent cannot change BUDGET of "New"', replace("* Three", new_heading(":BUDGET: 5")) },
     { 'DEPENDS of "New"', replace("* Three", new_heading(":DEPENDS: id:nowhere")), "org_insert adds new steps with DEPENDS." },
     { 'one edit cannot give "Four" DEPENDS and also remove or rename a heading', replace("* Three", "* Four\n:PROPERTIES:\n:DEPENDS: previous\n:END:") },
@@ -2424,7 +2424,7 @@ test("edit_file, write_file and patch_file cannot change the five properties, an
     local out = try(unpack(case[2]))
     T.eq({ case[1], true, 0, 1, LIMITED }, { case[1], out.failed, out.asked, #out.told, out.after })
     has(out.text, case[1])
-    has(out.text, "Only the user changes TOOLS, MODEL, BUDGET, DEPENDS and CHECK of a heading, the #+PROPERTY lines for them and #+SETUPFILE.")
+    has(out.text, "Only the user changes TOOLS, MODEL, BUDGET, DEPENDS, CHECK and AUTOSTART of a heading, SCHEDULED and DEADLINE of a heading with AUTOSTART, the #+PROPERTY lines for these names and #+SETUPFILE.")
     if case[3] then has(out.text, case[3]) end
     has(out.told[1], case[1])
   end
@@ -2689,6 +2689,28 @@ test("the comparison reads the lines like the plugin, and allows every other cha
   for _, each in ipairs(out.refused) do has(each[2], "an agent cannot change " .. each[1]) end
 end)
 
+test("during an approved run the file tools cannot change its heading", function()
+  local out = child.lua([=[
+    local F, records = require("straps-org.file_limits"), require("straps-org.records")
+    local text = "* A\n:PROPERTIES:\n:ID: fixed\n:END:\n:LOGBOOK:\n- Note taken on [2026-01-01 Thu 03:00] \\\\\n  "
+      .. "old\n:END:\ntext\n** B\n* C\nside"
+    local function problem(old, new)
+      local after = text:gsub(vim.pesc(old), new)
+      return F.problem(vim.split(text, "\n"), vim.split(after, "\n"), folder .. "/org/x.org") or "allowed"
+    end
+    local function all() return { problem("text", "other"), problem("  old", "  forged"), problem("** B", "** TODO B"), problem("side",
+      "other") } end
+    local free = all()
+    local session = require("straps-org.sessions").create({})
+    assert(records.open({ session = session, id = "fixed", file = folder .. "/org/x.org", is_fixed = true }))
+    local held = all()
+    records.close(session)
+    return { free, held }
+  ]=])
+  local words = 'an agent cannot change "A" or what is below it during this run. Only state and note of org_update are allowed'
+  T.eq({ { "allowed", "allowed", "allowed", "allowed" }, { words, words, words, "allowed" } }, out)
+end)
+
 test("move_file and move_files keep the user's unsaved text, also with changed limits", function()
   local out = child.lua([=[
     local function there(name) return vim.fn.filereadable(folder .. "/org/" .. name) == 1 end
@@ -2727,6 +2749,23 @@ test("calls that name their files wait only for these files, and a new, moved or
     return out
   ]=])
   T.eq({ { false, true, false }, { false, true, true, false }, { false, true, false }, { false, false, false, false }, { false, false, false } }, out)
+end)
+
+test("a move waits for a tee or peek that names a tool", function()
+  local out = child.lua([==[
+    local out, limits = {}, "* A\n:PROPERTIES:\n:TOOLS: exec\n:END:"
+    local function edit(from) return { tool = "edit_file", args = { path = from, old_string = "* A\ntext", new_string = limits } } end
+    local function writes(from) return { command = "printf '" .. limits:gsub("\n", "\\n") .. "'", to = { from } } end
+    local function reads() return { command = "true" } end
+    for index, first in ipairs({ { "tee", writes }, { "tee", edit }, { "peek", edit }, { "peek", reads } }) do
+      local from, to = folder .. "/other/copied" .. index .. ".org", folder .. "/org/copied" .. index .. ".org"
+      write("other/copied" .. index .. ".org", "* A\ntext")
+      local answers = use_all({ first[1], first[2](from) }, { "move_file", { from = from, to = to } })
+      table.insert(out, { answers[1].failed, answers[2].failed, vim.fn.filereadable(to) == 1 })
+    end
+    return out
+  ]==])
+  T.eq({ { false, true, false }, { false, true, false }, { false, true, false }, { false, false, true } }, out)
 end)
 
 test("the plugin takes back only what the tool did, and leaves the text if it cannot tell", function()

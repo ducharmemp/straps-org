@@ -343,6 +343,8 @@ local function between(source, destination, operation, context)
     check_rights(source, heading, placed, moved)
     batch.check_open_clocks({ source.outline, untouched.outline }, { rest.outline, placed.outline },
       function(from, to) return from.title == to.title end, context.assigned or {})
+    batch.check_fixed(source.outline, rest.outline, context.assigned or {})
+    batch.check_fixed(untouched.outline, placed.outline, context.assigned or {})
   end
   context.changes = level_changes(source, heading, placed, moved)
   local result = described(placed, moved)

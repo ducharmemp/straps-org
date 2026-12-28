@@ -109,10 +109,10 @@ test("TOOLS takes names of tools", function(limits, _, set)
     local levels = case[1][2] and read(limits, "* P\n" .. drawer(case[1][1]) .. "\n** T\n" .. drawer(case[1][2]))
     if levels then T.eq({ case[1], case[2] }, { case[1], levels.tools }) end
   end
-  for _, name in ipairs({ "eval_lua", "registry_define" }) do
-    T.eq({ ('"T": TOOLS cannot allow %s, because an agent with it can change its own limits'):format(name) },
-      read(limits, "* T\n" .. drawer(":TOOLS: read " .. name)).problems)
-  end
+  T.eq({ '"T": TOOLS cannot allow registry_define, because Straps asks about each definition' },
+    read(limits, "* T\n" .. drawer(":TOOLS: read registry_define")).problems)
+  local lua = read(limits, "* T\n" .. drawer(":TOOLS: read eval_lua"))
+  T.eq({ { read = true, eval_lua = "lua" }, {} }, { lua.tools, lua.problems })
   T.eq({ '"T": TOOLS has the unknown word org_raed' }, read(limits, "* T\n" .. drawer(":TOOLS: org_raed")).problems)
   local held = read(limits, "* T\n" .. drawer(":TOOLS: org_update read"))
   set.kinds.org_update = "exec"
@@ -135,8 +135,8 @@ test("invalid values are named with their place", function(limits)
   local function problems(text) return read(limits, text).problems end
   T.eq({ '"T": TOOLS has the unknown word Read' }, problems("* T\n" .. drawer(":TOOLS: Read edit")))
   T.eq({ '"T": TOOLS has the unknown word all' }, problems("* T\n" .. drawer(":TOOLS: all")))
-  T.eq({ '"T": TOOLS cannot allow lua, because an agent with it can change its own limits',
-    '"T": TOOLS cannot allow define, because an agent with it can change its own limits' }, problems("* T\n" .. drawer(":TOOLS: lua read define")))
+  T.eq({ '"T": TOOLS cannot allow define, because Straps asks about each definition' }, problems("* T\n"
+    .. drawer(":TOOLS: lua read define")))
   T.eq({ "the top of the file: TOOLS has the unknown word x" }, problems(drawer(":TOOLS: x") .. "\n* T"))
   T.eq({ "a #+PROPERTY line: TOOLS+ does not add in a #+PROPERTY line" }, problems("#+PROPERTY: TOOLS read\n#+PROPERTY: TOOLS+ exec\n* T"))
   T.eq({ "a #+PROPERTY line: TOOLS has no value in a #+PROPERTY line" }, problems("#+PROPERTY: TOOLS\n* T"))
@@ -193,11 +193,12 @@ test("check refuses what is not listed", function(limits)
   T.eq({ nil, nil }, { limits.check(1, "a", "read"), limits.check(1, "b", "edit") })
   T.eq("the heading allows tools of the kinds define, edit, lua, read only, and bash is of the kind exec", limits.check(1, "bash", "exec"))
   T.eq("the heading allows tools of the kinds define, edit, lua, read only, and odd is of the kind unknown", limits.check(1, "odd", nil))
-  for _, kind in ipairs({ "lua", "define" }) do
-    T.eq("the limits of this heading do not allow x, because it can change them", limits.check(1, "x", kind))
-    limits.set(2, { budget = 5, problems = {} })
-    T.eq(true, limits.check(2, "x", kind) ~= nil)
-    limits.set(3, { model = "small", problems = {} })
+  local texts = { define = "the limits of this heading do not allow x, because Straps asks about each definition",
+    lua = "Lua can change the limits of this heading, so x needs a check of each call, and straps-classifier is not installed" }
+  limits.set(2, { budget = 5, problems = {} })
+  limits.set(3, { model = "small", problems = {} })
+  for kind, text in pairs(texts) do
+    T.eq({ text, text }, { limits.check(1, "x", kind), limits.check(2, "x", kind) })
     T.eq(nil, limits.check(3, "x", kind))
   end
   T.eq({ nil, nil }, { limits.check(2, "bash", "exec"), limits.check(2, "odd", nil) })
@@ -266,6 +267,37 @@ test("a setup file that is not read is a problem of every heading, and does not 
   local bad = read(limits, lines:gsub("read$", "x") .. "\n:X: 1", "T", folder .. "/a.org")
   bad.problems[#bad.problems + 1] = "TOOLS has the unknown word x"
   T.eq({ "an invalid value", "an invalid value" }, { limits.wider(bad, without), (limits.wider(bad, with)) })
+end)
+
+test("Lua is allowed only while the classifier checks each call", function(limits)
+  local options = {}
+  local function check(classifier)
+    package.loaded["straps_classifier"] = classifier
+    local out = { limits.check(1, "eval_lua", "lua"), limits.check(2, "eval_lua", "lua"), limits.lua_problem(limits.of(1)) }
+    package.loaded["straps_classifier"] = nil
+    return out[1] or "", out[2] or "", out[3] or ""
+  end
+  local function classifier(installed) return { installed = installed, effective = function() return { best_effort = options } end } end
+  limits.set(1, { tools = { lua = true }, problems = {} })
+  limits.set(2, { budget = 5, problems = {} })
+  limits.set(3, { tools = { read = true }, problems = {} })
+  local front = "Lua can change the limits of this heading, so eval_lua needs a check of each call, and "
+  local start = "TOOLS allows lua, which can change these limits, so each call needs a check, and "
+  local absent, strict = "straps-classifier is not installed", "straps-classifier is not in auto mode"
+  T.eq({ front .. absent, front .. absent, start .. absent }, { check(nil) })
+  options = { auto = true }
+  T.eq({ front .. absent, front .. absent, start .. absent }, { check(classifier(false)) })
+  T.eq({ "", "", "" }, { check(classifier(true)) })
+  options = { auto = false }
+  T.eq({ front .. strict, front .. strict, start .. strict }, { check(classifier(true)) })
+  options = false
+  T.eq({ front .. strict, front .. strict, start .. strict }, { check(classifier(true)) })
+  T.eq({ nil, nil }, { limits.lua_problem(limits.of(2)), limits.lua_problem(limits.of(3)) })
+  options = { auto = true }
+  package.loaded["straps_classifier"] = classifier(true)
+  T.eq("the heading allows tools of the kinds read only, and eval_lua is of the kind lua", limits.check(3, "eval_lua", "lua"))
+  T.eq("the limits of this heading do not allow x, because Straps asks about each definition", limits.check(2, "x", "define"))
+  package.loaded["straps_classifier"] = nil
 end)
 
 test("a session file is refused for each kind of limit, and not for reading or without limits", function(limits)
