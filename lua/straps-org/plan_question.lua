@@ -523,7 +523,7 @@ local function warnings_of(plan, step)
   return out
 end
 
-local CHANGES_FILES = { edit = true, exec = true }
+local CHANGES_FILES = { edit = true, delete = true, exec = true }
 
 local function may_change_files(plan, last)
   for _, heading in ipairs(plan.order) do

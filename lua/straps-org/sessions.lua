@@ -27,7 +27,7 @@ M.MISSING = "Straps is missing or too old. :checkhealth straps-org says what is 
 
 local tell
 local parents, created, refused, prompts = {}, {}, {}, {}
-local guards, starts = {}, {}
+local guards, results, starts = {}, {}, {}
 local followers, runs, timer = {}, {}, nil
 local busy, around, ends, paused_by = {}, {}, {}, {}
 local CHANGES_TEXT = { edit = true, delete = true, lua = true, define = true, unknown = true }
@@ -130,6 +130,8 @@ local function path_arguments(session, tool, input)
   return out
 end
 
+M.path_arguments = path_arguments
+
 function M.session_file_in(session, tool, input)
   if type(input) ~= "table" then return nil end
   local paths, directory, open = require("straps-org.paths"), straps("state").session_dir(), {}
@@ -210,6 +212,8 @@ end
 
 function M.guard(name, check) guards[name] = check end
 
+function M.guard_result(name, check) results[name] = check end
+
 function M.before_run(name, check) starts[name] = check end
 
 function M.around_tool(name, run) around[name] = run end
@@ -242,9 +246,15 @@ end
 
 function M.check_tool(operation, tool, input, ctx, info, after_ctx)
   if operation == "after" then
-    local session = after_ctx and after_ctx.bufnr
+    local session, reason = after_ctx and after_ctx.bufnr, nil
+    for _, name in ipairs(session and vim.fn.sort(vim.tbl_keys(results)) or {}) do
+      local ok, problem = pcall(results[name], session, tool, input, ctx)
+      if not ok then problem = ("the check %s failed: %s"):format(name, tostring(problem)) end
+      reason = reason or problem
+    end
     call_each(around, session, "after")
     if session then busy[session] = nil end
+    if reason then return false, reason end
     return
   end
   if operation ~= "before" then return end
@@ -253,7 +263,7 @@ function M.check_tool(operation, tool, input, ctx, info, after_ctx)
   local ok, category = pcall(straps("registry").try_call, "fn.capability", tool, input)
   category = ok and type(category) == "string" and category or nil
   for _, name in ipairs(vim.fn.sort(vim.tbl_keys(guards))) do
-    local reason = guards[name](session, tool, category, input)
+    local reason = guards[name](session, tool, category, input, ctx)
     if reason then
       set_work(session, nil)
       return false, reason
@@ -479,6 +489,7 @@ local function lift_pause(session)
 end
 
 local HOOKS = {
+  ["hook.before_tool.straps_org"] = "return function(...) require('straps-org.file_tools').approve(...) end",
   ["hook.on_run_start.straps_org"] = "return function(ctx) return require('straps-org.sessions').check_run(ctx) end",
   ["hook.on_turn_start.straps_org"] = "return function(ctx, turn) return require('straps-org.sessions').check_turn(ctx, turn) end",
 }
@@ -496,6 +507,9 @@ local function connect()
   if connected then return true end
   connected = true
   M.guard("limits", function(...) return require("straps-org.limits").check(...) end)
+  M.guard("properties", function(...) return require("straps-org.file_tools").before(...) end)
+  M.guard_result("properties", function(...) return require("straps-org.file_tools").after(...) end)
+  M.after_run("properties", function(session) require("straps-org.file_tools").after_run(session) end)
   M.before_run("limits", function(session) return require("straps-org.limits").check_start(session) end)
   M.before_run("assignment", function(session, id, is_question)
     return id and require("straps-org.agents").check_run(session, id, is_question) or nil

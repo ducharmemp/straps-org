@@ -169,6 +169,10 @@ end
 
 function M.attached(session) return vim.fn.sort(vim.tbl_keys(attached[session] or {})) end
 
+function M.is_attached(resolved)
+  return vim.iter(pairs(attached)):any(function(_, files) return files[resolved] == true end)
+end
+
 function M.writable(path, actor)
   assert(actor and (actor.kind == "user" or actor.kind == "agent" and actor.session ~= nil), "straps-org: the actor is unknown")
   local resolved = M.resolve(path)

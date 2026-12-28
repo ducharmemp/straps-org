@@ -638,8 +638,7 @@ local function check_characters(before, after, place, origin)
   end
 end
 
-local function check_file_limits(before, after, place, origin)
-  check_characters(before.lines, after.lines, place, origin)
+local function check_settings(before, after, place)
   for _, name in ipairs(PROTECTED) do
     if before.settings.properties[name] ~= after.settings.properties[name] then
       refuse("protected", ("an agent cannot change %s for %s"):format(name, place))
@@ -649,6 +648,11 @@ local function check_file_limits(before, after, place, origin)
     local names = table.concat(PROTECTED, ", ")
     refuse("protected", ("an agent cannot change the #+SETUPFILE lines of %s, or its #+PROPERTY lines for %s"):format(place, names))
   end
+end
+
+local function check_file_limits(before, after, place, origin)
+  check_characters(before.lines, after.lines, place, origin)
+  check_settings(before, after, place)
   local names = plugin_names()
   local function own_lines(outline)
     return vim.tbl_filter(function(line) return vim.list_contains(names, line.name) end, outline.settings.setting_lines)
@@ -684,26 +688,30 @@ local function check_same_owner(before, after, old, new)
   end
 end
 
-local function check_protected(state, before, old, new, moves_limits)
+local function check_headings(state, before, old, new, moves_limits, is_new)
   local function compare(a, b, place, is_new_step)
     for _, name in ipairs(PROTECTED) do
       local may_differ = is_new_step and name == "DEPENDS"
       if a[name] ~= b[name] and not may_differ then refuse("protected", ("an agent cannot change %s%s"):format(name, place)) end
     end
   end
-  check_file_limits(before, state.outline, "the file")
   compare(old[0].own, new[0].own, " at the top of the file")
   local kept = {}
   for index, heading in ipairs(state.outline.headings) do
     local place, origin = ('"%s"'):format(address.title(heading)), old[state.origin[index]]
     if origin then kept[state.origin[index]] = true end
-    compare(origin and origin.own or {}, new[index].own, " of " .. place, not moves_limits and is_inserted(state.origin[index]))
+    compare(origin and origin.own or {}, new[index].own, " of " .. place, not moves_limits and is_new(state.origin[index]))
     if origin and not moves_limits then compare(origin.effective, new[index].effective, (", which %s inherits"):format(place)) end
   end
   for index, heading in ipairs(before.headings) do
     if not kept[index] then compare(old[index].own, {}, (' of "%s"'):format(address.title(heading))) end
   end
   if not moves_limits then check_same_owner(before, state.outline, old, new) end
+end
+
+local function check_protected(state, before, old, new, moves_limits)
+  check_file_limits(before, state.outline, "the file")
+  check_headings(state, before, old, new, moves_limits, is_inserted)
 end
 
 local function check_new_steps(state)
@@ -924,6 +932,22 @@ local function pair_headings(before, state, old_limits, new_limits)
     end
   end
 end
+
+function M.check_replaced(before, after, old, new)
+  local state = { outline = after }
+  pair_headings(before, state, old, new)
+  local removes = vim.tbl_count(state.origin) < #before.headings
+  for index, heading in ipairs(after.headings) do
+    if removes and not state.origin[index] and new[index].own.DEPENDS then
+      local message = 'one edit cannot give "%s" DEPENDS and also remove or rename a heading'
+      refuse("protected", message:format(address.title(heading)))
+    end
+  end
+  check_headings(state, before, old, new, false, function(origin) return origin == nil end)
+  return state.origin
+end
+
+M.check_settings = check_settings
 
 local function located_problem(state, before, problem, index)
   if type(problem) ~= "table" then return problem end

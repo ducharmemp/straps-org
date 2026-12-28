@@ -1059,65 +1059,75 @@ end)
 
 local FAR = "* TODO Far\n:PROPERTIES:\n:TOOLS: read\n:BUDGET: 5\n:MODEL: small\n:DEPENDS: previous\n:CHECK: tests\n:END:"
 
-test("the file tools of Straps change these properties in each Org file, and the present run keeps its limits", function(_, _, id)
+test("the file tools of Straps cannot change these properties, and a run keeps its limits when the user does", function(_, _, id)
   N.lua([=[
-    _G.snaps = {}
-    function _G.snap(path) table.insert(_G.snaps, table.concat(vim.fn.readfile(path), "\n")) end
-    function _G.write_next(path, ctx)
-      snap(path)
-      local text = table.concat(vim.fn.readfile(path), "\n")
-      text = text:gsub(":CHECK: tests", ":CHECK: other", 1):gsub(":DEPENDS: previous", ":DEPENDS: user", 1):gsub(":TOOLS: read edit", ":TOOLS: read edit exec", 1)
-      table.insert(replies[sessions.heading_id(ctx.bufnr)], 1, { calls = { { "write_file", { path = path, content = text .. "\n" } } } })
-    end
     function _G.find_line(path, line, ctx)
-      snap(path)
       require("straps.findings").set_locations(ctx.bufnr, { items = { { filename = path, lnum = line, text = "small" } } })
     end
+    function _G.failures(id)
+      local out = {}
+      for _, each in ipairs(state.parse(agents.of(id).session).messages) do
+        for _, part in ipairs(type(each.content) == "table" and each.content or {}) do
+          if part.type == "tool_result" and part.is_error then
+            out[#out + 1] = type(part.content) == "table" and part.content[1].text or part.content
+          end
+        end
+      end
+      return out
+    end
   ]=])
-  local function code(name, more) return ("%s(%s)"):format(name, more) end
-  local allowed = { "", ":TOOLS: read edit_file write_file patch_file bulk_replace undo_edit\n", ":TOOLS: read edit\n" }
-  for index, name in ipairs({ "org/tools-other.org", "books/tools-book.org", "org/tools-own.org" }) do
-    local own, path = "org/tools-own.org", N.folder .. "/" .. name
-    local here, quoted = id("t" .. index), ("%q"):format(path)
+  local own = "other/tools-own.org"
+  for index, name in ipairs({ "org/tools-other.org", "books/tools-book.org", own }) do
+    local path, here = N.folder .. "/" .. name, id("t" .. index)
     N.clear()
     N.put(name, FAR)
-    N.open(own, FAR .. "\n" .. ("* TODO Near\n:PROPERTIES:\n:ID: %s\n%s:BUDGET: 100000\n:END:"):format(here, allowed[index]))
-    N.lua("_G.snaps = {}")
+    N.open(own, FAR .. "\n" .. ("* TODO Near\n:PROPERTIES:\n:ID: %s\n:TOOLS: read edit\n:BUDGET: 100000\n:END:"):format(here))
+    local before = N.get(name)
     N.play(here, {
       { calls = { { "edit_file", { path = path, old_string = ":TOOLS: read\n", new_string = ":TOOLS: exec\n" } } } },
-      { run = code("snap", quoted), calls = { { "patch_file", { path = path, hunks = { { start_line = 4, end_line = 4, new_text = ":BUDGET: 9" } } } } } },
-      { run = code("find_line", quoted .. ", 5, ..."), calls = { { "bulk_replace", { pattern = "small", replacement = "fixture" } } } },
-      { run = code("snap", quoted), calls = { { "undo_edit", { path = path, steps = 1 } } } },
-      { run = code("write_next", quoted .. ", ..."), calls = { { "read_file", { path = path } } } },
-      { run = code("snap", quoted) },
+      { calls = { { "patch_file", { path = path, hunks = { { start_line = 4, end_line = 4, new_text = ":BUDGET: 9" } } } } } },
+      { run = ("find_line(%q, 5, ...)"):format(path), calls = { { "bulk_replace", { pattern = "small", replacement = "fixture" } } } },
+      { calls = { { "write_file", { path = path, content = before:gsub(":CHECK: tests", ":CHECK: other", 1) .. "\n" } } } },
+      {},
     })
     N.to(here)
     N.act("agent_assign")
     N.yes()
     N.idle()
-    local snaps = N.lua("return snaps")
-    local function line(snap, property) return (snaps[snap] or ""):match(":" .. property .. ": ([^\n]*)") end
-    T.eq({ name, "exec", "9", "fixture", "small", "other", "user" }, { name, line(1, "TOOLS"), line(2, "BUDGET"), line(3, "MODEL"), line(4, "MODEL"),
-      line(5, "CHECK"), line(5, "DEPENDS") })
+    local failures = N.lua("return failures(...)", here)
+    T.eq({ name, 4 }, { name, #failures })
+    for call, property in ipairs({ "TOOLS", "BUDGET", "MODEL", "CHECK" }) do
+      local wanted = ('an agent cannot change %s of "Far"'):format(property)
+      assert(failures[call]:find(wanted, 1, true), failures[call])
+      N.saw(wanted)
+    end
+    T.eq(before:match("^(.-:END:)"), N.get(name):match("^(.-:END:)"))
     if name == own then
-      assert(snaps[5]:find(":TOOLS: read edit exec", 1, true), snaps[5])
       local ok, reason = unpack(N.lua([[
-        local ok, reason = registry.gate_tool("bash", { command = "true" }, { bufnr = agents.of(...).session })
+        local id, path = ...
+        local buf = vim.fn.bufnr(path)
+        local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+        for row, line in ipairs(lines) do lines[row] = line:gsub("read edit", "read edit exec") end
+        vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+        vim.api.nvim_buf_call(buf, function() vim.cmd("silent write") end)
+        local ok, reason = registry.gate_tool("bash", { command = "true" }, { bufnr = agents.of(id).session })
         return { ok, tostring(reason) }
-      ]], here))
+      ]], here, path))
+      assert(N.get(name):find(":TOOLS: read edit exec", 1, true), N.get(name))
       T.eq({ false, true }, { ok, reason:find("the heading allows tools of the kinds", 1, true) ~= nil })
     end
   end
 end)
 
-test("a file tool of Straps that changes DEPENDS of a later step pauses the plan", function(file, done, id)
+test("a file tool of Straps cannot change DEPENDS of a later step, and the plan goes on", function(file, done, id)
   N.open(file, three(id, { [3] = "" }))
   N.play(id("a"), { { calls = { { "edit_file", { path = N.folder .. "/" .. file, old_string = ":DEPENDS: previous", new_string = ":DEPENDS: previous user" } } } },
     done(id("a"))[1], {} })
+  N.play(id("b"), { { hold = true } })
   arm()
-  N.wait("local id = ... return (shown_at(id) or ''):find('changed since your yes', 1, true) ~= nil", id("b"))
-  N.lua("vim.wait(250)")
-  T.eq(false, N.lua("local id = ... return vim.iter(requests):any(function(each) return each.id == id end)", id("b")))
+  N.saw('an agent cannot change DEPENDS of "Two"')
+  N.started(id("b"))
+  assert(N.get(file):find(":DEPENDS: previous\n", 1, true), N.get(file))
 end)
 
 test("undo_edit of the step's agent takes its DONE back", function(file, done, id)

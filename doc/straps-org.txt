@@ -2001,13 +2001,14 @@ a new step has none, its own or one from above, the question does not come:
 the message names the heading and its line, and you add `BUDGET` there. The
 answer of the tool tells the agent which steps have none.
 
-At a heading that exists, only you change `DEPENDS`: the `org_*` tools refuse
-it. But an agent can delete a heading that has none of `TOOLS`, `MODEL`,
-`BUDGET`, `DEPENDS` and `CHECK`, and then add one with the same title and `ID`
-and with `DEPENDS`. The file tools of Straps can change `DEPENDS`
-(|straps-org-agent-limits|). A change of a later step pauses the plan. So does
-a new heading with a state that an agent adds right before a later step with
-`previous`.
+At a heading that exists, only you change `DEPENDS`: the `org_*` tools and the
+file tools of Straps refuse it (|straps-org-agent-limits|). But an agent can
+delete a heading that has none of `TOOLS`, `MODEL`, `BUDGET`, `DEPENDS` and
+`CHECK`, and then add one with the same title and `ID` and with `DEPENDS`. In
+the same way it can add the heading at a place where it no longer inherits
+`TOOLS`, `MODEL` or `BUDGET`. A heading with `AGENT` cannot be deleted. A
+change of a later step pauses the plan. So does a new heading with a state
+that an agent adds right before a later step with `previous`.
 
 Each step needs a state and a `BUDGET`, its own or one from above
 (|straps-org-BUDGET|). It must not have an agent, a repeating date, `COMMENT`
@@ -2055,9 +2056,9 @@ out of `TOOLS` of the first step, or `exec` out of `TOOLS` of the second.
 Checks~
 
 A passed check says only what its command tests. The plugin compares the block
-that you accepted, and not the files that the block calls: an agent with the
-kind `edit` or `exec` can change a Makefile, a test or a script, and the check
-then runs the changed file.
+that you accepted, and not the files that the block calls. An agent with the
+kind `edit`, `delete` or `exec` can change or delete a Makefile, a test or a
+script, and the check then runs with what is left.
 
 `CHECK` at a step names a source block of the file. When the agent has set its
 heading to DONE and its run has ended, the plan runs this block, and the next
@@ -2092,7 +2093,7 @@ check while the session of the step is open, that session is not told.
 - Without `:dir` it runs in the folder of the Org file. The question warns if
   the agent works in another folder.
 - One name per step, and `CHECK` is not inherited. A `#+PROPERTY` line cannot
-  give it. The `org_*` tools refuse to change it.
+  give it. The `org_*` tools and the file tools of Straps refuse to change it.
 - A heading with `CHECK` and without `DEPENDS` is a plan of one step, if no
   heading below it belongs to a plan. Outside a plan `CHECK` does nothing.
 - `<Leader>oma` at the current step of a plan goes on with the plan, and its
@@ -2104,8 +2105,8 @@ check while the session of the step is open, that session is not told.
   block, a folder that does not exist, `:file`, `:file-ext`, everything that
   stops a run (|straps-org-run-headers|), and `:results value` for python, js
   and perl. Add `:results output` there.
-- A warning comes if this step or an earlier one allows `edit` or `exec`, or
-  has no `TOOLS`.
+- A warning comes if this step or an earlier one allows `edit`, `delete` or
+  `exec`, or has no `TOOLS`.
 
 What counts as passed~
 
@@ -2421,19 +2422,52 @@ cannot be read, stops the start, and a message names it.
 With `TOOLS` or `BUDGET`, tools of the kinds lua and define are refused, and
 the tools cannot change session files, with the gaps in |straps-org-limits|.
 
-The `org_*` tools refuse to change the limits, `AGENT` or a running clock. The
-file tools of Straps do not refuse it, such as `edit_file`, `write_file`,
-`patch_file`, `bulk_replace` and `undo_edit`. Without `TOOLS`, or if it allows
-the kind `edit` or the name of such a tool, an agent can change `TOOLS`,
-`MODEL`, `BUDGET`, `DEPENDS` and `CHECK` with them, in each Org file, in a
-notebook and in the file of its own heading. The present run keeps its limits.
-Check Tools and Budget in the question before you continue the heading or
-start it again.
+The `org_*` tools refuse to change the limits, `AGENT` or a running clock.
+
+The tools of Straps with the kinds `edit` and `delete`, such as `edit_file`,
+`bulk_replace` and `undo_edit`, cannot change `TOOLS`, `MODEL`, `BUDGET`,
+`DEPENDS` and `CHECK` of a heading, and not the `#+SETUPFILE` lines or the
+`#+PROPERTY` lines for these names. The properties at the top of the file are
+protected too. This holds in every session, for the Org files in `files`, in
+`notebooks` and the files of headings that have an agent:
+
+- A new heading can have `DEPENDS`, and none of the other four. An edit that
+  adds one with `DEPENDS` cannot also remove or rename a heading.
+- One edit cannot move a heading below or out of a heading that limits it. A
+  heading with one of the five cannot be deleted, and keeps its `ID`. The
+  steps in |straps-org-DEPENDS| for a heading without them still work.
+- A heading with `AGENT` cannot be deleted. The line `AGENT` itself is not
+  protected against these tools.
+- An edit that removes or renames one heading and adds another can look like a
+  move, and is then refused.
+- `write_file`, `edit_file` and `patch_file` are refused before Straps asks
+  you, or before they save the file if another tool of the same answer runs
+  first. `bulk_replace` is refused before it saves the file.
+- After other tools, such as `undo_edit`, `format` and `rename_symbol`, the
+  plugin takes back all changes of the tool in this file and saves it. Text
+  that you typed before the change stays, and is saved if the tool saved it.
+  If the plugin cannot tell who made a change, or the file on disk is another
+  one than the buffer, the text stays as it is, and a message tells you to
+  look at it. With `:filetype off` this is so for files that the tool opens.
+- A file with one of the five cannot be deleted, or moved out of these places
+  or into them. Within them it can move, if its limits stay the same. A
+  `#+SETUPFILE` line counts here only if the setup file sets one of the five.
+- If an earlier tool of the same answer can still change the file, moving or
+  deleting it is refused, and the agent is told to call the tool again. If a
+  language server changes the file during such a tool, the plugin finds that
+  only after the move, and a message tells you.
+
+The agent reads which property and heading it was, and you get a message. Your
+own edits, your undo and your formatter are not limited, and neither are the
+`org_*` tools by these rules. A change that a language server sends while its
+command runs counts as yours, and is not checked.
 
 These limits are not a sandbox. If `exec` is allowed, a shell command can
 read and change files, use the network and start programs. A command that
-reaches the socket of Neovim can also change the limits. The question warns
-about `exec`.
+reaches the socket of Neovim can also change the limits, and so can a tool of
+the kind `lua`, such as `eval_lua`. The question warns about `exec`. A file
+that `#+SETUPFILE` names is protected only if it is itself one of the Org
+files above.
 
 ==============================================================================
 22. TOOLS FOR AGENTS                                        *straps-org-tools*
@@ -2455,7 +2489,8 @@ setup() registers these tools in Straps, for every session:
 They read and change only files in `files`, in `notebooks` and the file of
 the agent's own heading. They change only UTF-8 files with unix or dos line
 endings. A path that Straps protects asks you each time. The file tools of
-Straps follow the rules of Straps, and not these.
+Straps follow the rules of Straps, and not these, except for the properties in
+|straps-org-agent-limits|.
 
 `org_edit` needs the exact old text, and `org_patch` the old lines or the
 revision of the file. `org_update` compares the part that it changes, and a

@@ -31,19 +31,22 @@ define("fn.anthropic_api_key", "fn", "return function() return 'fixture', 'env' 
 define("hook.confirm", "hook", "return function(name) table.insert(_G.gated, name) return _G.gate ~= false, 'the user said no' end")
 function _G.reply(request, ctx)
   for _, message in ipairs(request.messages) do
+    local answers = {}
     for _, part in ipairs(type(message.content) == "table" and message.content or {}) do
       if part.type == "tool_result" then
         local text = part.content
         if type(text) == "table" then text = text[1].text end
         _G.results[ctx.bufnr] = { text = text, failed = part.is_error == true }
+        table.insert(answers, _G.results[ctx.bufnr])
       end
     end
+    if #answers > 0 then _G.last_answers = answers end
   end
   local call = table.remove(_G.replies[ctx.bufnr] or {}, 1)
   local content = { { type = "text", text = "working" } }
-  if call then
+  for _, each in ipairs(call and call.calls or { call }) do
     _G.count = (_G.count or 0) + 1
-    content[2] = { type = "tool_use", id = "t" .. _G.count, name = call[1], input = call[2] }
+    table.insert(content, { type = "tool_use", id = "t" .. _G.count, name = each[1], input = each[2] })
   end
   return { content = content, stop_reason = call and "tool_use" or "end_turn" }
 end
@@ -98,6 +101,7 @@ local function test(name, body)
     child.lua([=[
       _G.answers, _G.asked, _G.gated, _G.gate, _G.notices = {}, {}, {}, nil, {}
       vim.notify = function(message) table.insert(_G.notices, message) end
+      if plain_question then plain_question() end
       vim.cmd("silent! only")
     ]=])
     body()
@@ -2348,6 +2352,579 @@ test("numbers from an agent keep every digit in the file", function()
   end
   T.eq(false, out[2])
   lacks(out[3], "has the ID")
+end)
+
+local LIMITED = table.concat({ "#+PROPERTY: BUDGET 1000", "* TODO One", ":PROPERTIES:", ":ID: one", ":TOOLS: read edit", ":END:", "small", "* TODO Two",
+  ":PROPERTIES:", ":ID: two", ":DEPENDS: previous", ":END:", "** Child", "text", "* Three", "plain" }, "\n")
+
+child.lua([=[
+  function _G.try(name, tool, input)
+    write("org/" .. name, LIMITED)
+    vim.cmd("silent edit! " .. folder .. "/org/" .. name)
+    _G.gated, _G.notices = {}, {}
+    local out = use(tool, vim.tbl_extend("force", { path = folder .. "/org/" .. name }, input))
+    return { failed = out.failed, text = out.text, asked = #gated, told = notices, after = content("org/" .. name) }
+  end
+  function _G.during_question(change, is_allowed)
+    registry.define({ name = "hook.confirm", kind = "hook", source = "return function() return _G.at_question() end" }, { scope = "global" })
+    function _G.at_question()
+      local scope = registry.set_active_scope(nil)
+      change()
+      registry.set_active_scope(scope)
+      return is_allowed ~= false, "the user said no"
+    end
+  end
+  function _G.plain_question()
+    registry.define({ name = "hook.confirm", kind = "hook",
+      source = "return function(name) table.insert(_G.gated, name) return _G.gate ~= false, 'the user said no' end" }, { scope = "global" })
+  end
+  function _G.use_all(...)
+    _G.session = _G.session or sessions.create({ title = "Look [at] login" })
+    _G.last_answers = {}
+    _G.replies[session], _G.results[session] = { { calls = { ... } } }, nil
+    assert(sessions.run(session, "go"))
+    finish(session)
+    return last_answers
+  end
+  function _G.open_limited(name, is_changed)
+    write("org/" .. name, LIMITED)
+    vim.cmd("silent edit! " .. folder .. "/org/" .. name)
+    if is_changed then
+      vim.fn.setline(5, ":TOOLS: read")
+      vim.cmd("silent write")
+    end
+    return folder .. "/org/" .. name, content("org/" .. name)
+  end
+  function _G.find_in(path, line)
+    require("straps.findings").set_locations(session, { items = { { filename = path, lnum = line, text = "read" } } })
+  end
+  LIMITED = ...
+]=], LIMITED)
+
+test("edit_file, write_file and patch_file cannot change the five properties, and Straps does not ask", function()
+  local function try(tool, input) return child.lua("return try('guard.org', ...)", tool, input) end
+  local function replace(old, new) return { "edit_file", { old_string = old, new_string = new } } end
+  local function new_heading(line) return "* TODO New\n:PROPERTIES:\n" .. line .. "\n:END:\n* Three" end
+  local cases = {
+    { 'an agent cannot change TOOLS of "One"', replace(":TOOLS: read edit", ":TOOLS: exec") },
+    { 'an agent cannot change TOOLS of "One"', replace(":TOOLS: read edit\n", "") },
+    { 'an agent cannot change MODEL of "Two"', replace(":ID: two", ":ID: two\n:MODEL: small") },
+    { 'an agent cannot change CHECK of "New"', replace("* Three", new_heading(":CHECK: tests")), "Leave TOOLS, MODEL, BUDGET and CHECK out of new headings." },
+    { 'an agent cannot change BUDGET of "New"', replace("* Three", new_heading(":BUDGET: 5")) },
+    { 'DEPENDS of "New"', replace("* Three", new_heading(":DEPENDS: id:nowhere")), "org_insert adds new steps with DEPENDS." },
+    { 'one edit cannot give "Four" DEPENDS and also remove or rename a heading', replace("* Three", "* Four\n:PROPERTIES:\n:DEPENDS: previous\n:END:") },
+    { 'an agent cannot change TOOLS, which "Two" inherits', { "patch_file", { hunks = { { start_line = 8, end_line = 8, new_text = "** TODO Two" } } } },
+      "Leave the heading where it is, or choose a place with the same limits." },
+    { "an agent cannot change BUDGET for the file", { "patch_file", { hunks = { { start_line = 1, end_line = 1, new_text = "#+PROPERTY: BUDGET 9" } } } } },
+    { "an agent cannot change the #+SETUPFILE lines of the file", replace("* Three", "#+SETUPFILE: other.org\n* Three") },
+    { 'an agent cannot change DEPENDS of "Two"', { "write_file", { content = (LIMITED:gsub("previous", "user")) .. "\n" } } },
+    { 'an agent cannot change TOOLS of "One"', { "write_file", { content = "#+PROPERTY: BUDGET 1000\n* Three\n" } } },
+  }
+  for _, case in ipairs(cases) do
+    local out = try(unpack(case[2]))
+    T.eq({ case[1], true, 0, 1, LIMITED }, { case[1], out.failed, out.asked, #out.told, out.after })
+    has(out.text, case[1])
+    has(out.text, "Only the user changes TOOLS, MODEL, BUDGET, DEPENDS and CHECK of a heading, the #+PROPERTY lines for them and #+SETUPFILE.")
+    if case[3] then has(out.text, case[3]) end
+    has(out.told[1], case[1])
+  end
+end)
+
+test("the file tools of Straps still change everything else in an Org file", function()
+  local out = child.lua([=[
+    local new = "* TODO New\n:PROPERTIES:\n:ID: new\n:DEPENDS: previous\n:END:\n* Three"
+    local list = {
+      try("guard.org", "edit_file", { old_string = "* TODO One", new_string = "* DONE One" }),
+      try("guard.org", "edit_file", { old_string = "* TODO Two", new_string = "* TODO Zwei" }),
+      try("guard.org", "edit_file", { old_string = "* Three", new_string = new }),
+      try("guard.org", "write_file", { content = LIMITED .. "\nmore\n" }),
+    }
+    local places = {}
+    for index, name in ipairs({ "/other/free.org", "/org/free.txt" }) do
+      vim.fn.writefile(vim.split(LIMITED, "\n"), folder .. name)
+      places[index] = use("edit_file", { path = folder .. name, old_string = "read edit", new_string = "exec" }).failed
+    end
+    return { list, places }
+  ]=])
+  for _, each in ipairs(out[1]) do T.eq({ false, 1, {} }, { each.failed, each.asked, each.told }) end
+  has(out[1][1].after, "* DONE One\n")
+  has(out[1][2].after, "* TODO Zwei\n")
+  has(out[1][3].after, "* TODO New\n:PROPERTIES:\n:ID: new\n:DEPENDS: previous\n:END:\n* Three")
+  has(out[1][4].after, "plain\nmore")
+  T.eq({ false, false }, out[2])
+end)
+
+test("bulk_replace is refused before it saves, and the user's unsaved text stays", function()
+  local out = child.lua([=[
+    write("org/bulk.org", LIMITED)
+    local path = folder .. "/org/bulk.org"
+    vim.cmd("silent edit! " .. path)
+    _G.session = _G.session or sessions.create({ title = "Look [at] login" })
+    require("straps.findings").set_locations(session, { items = { { filename = path, lnum = 5, text = "read" } } })
+    during_question(function() vim.api.nvim_buf_set_lines(0, -1, -1, false, { "unsaved" }) end)
+    local result = use("bulk_replace", { pattern = "read", replacement = "exec" })
+    plain_question()
+    return { result, content("org/bulk.org"), table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n"), vim.bo.modified, notices }
+  ]=])
+  T.eq({ true, LIMITED, LIMITED .. "\nunsaved", true, 1 }, { out[1].failed, out[2], out[3], out[4], #out[5] })
+  has(out[1].text, 'an agent cannot change TOOLS of "One"')
+end)
+
+test("undo_edit is taken back, text that the user saved during the question stays, and the user's undo is free", function()
+  local out = child.lua([=[
+    write("org/undo.org", LIMITED)
+    vim.cmd("silent edit! " .. folder .. "/org/undo.org")
+    vim.fn.setline(5, ":TOOLS: read")
+    vim.cmd("silent write")
+    during_question(function()
+      vim.api.nvim_buf_set_lines(0, 6, 6, false, { "typed" })
+      vim.cmd("silent write")
+    end)
+    local result = use("undo_edit", { path = folder .. "/org/undo.org", to_seq = 0 })
+    plain_question()
+    local after, told = content("org/undo.org"), vim.deepcopy(notices)
+    vim.fn.setline(5, ":TOOLS: exec")
+    vim.cmd("silent write")
+    vim.cmd("silent undo 0")
+    vim.cmd("silent write")
+    return { result, after, told, content("org/undo.org"), #notices }
+  ]=])
+  T.eq({ true, (LIMITED:gsub("read edit\n:END:", "read\n:END:\ntyped")), 1, LIMITED, 1 }, { out[1].failed, out[2], #out[3], out[4], out[5] })
+  has(out[1].text, "straps-org took back all changes of this tool in this file and saved it")
+  has(out[1].text, "The tool answered: ")
+  has(out[3][1], 'an agent cannot change TOOLS of "One"')
+end)
+
+test("a language server's rename keeps its other files when one Org file is taken back", function()
+  local out = child.lua([=[
+    write("org/rename_a.org", LIMITED)
+    write("org/rename_b.org", LIMITED)
+    local a, b = folder .. "/org/rename_a.org", folder .. "/org/rename_b.org"
+    vim.cmd("silent edit! " .. a)
+    vim.bo.filetype = "org"
+    local function change(path, row, text)
+      local range = { start = { line = row, character = 0 }, ["end"] = { line = row + 1, character = 0 } }
+      return { [vim.uri_from_fname(path)] = { { range = range, newText = text .. "\n" } } }
+    end
+    local changes = vim.tbl_extend("error", change(a, 1, "* TODO Uno"), change(b, 4, ":TOOLS: exec"))
+    local id = vim.lsp.start({ name = "rename", root_dir = folder, cmd = function()
+      return { is_closing = function() return false end, terminate = function() end, notify = function() return true end,
+        request = function(method, _, done)
+          local answer = method == "initialize" and { capabilities = { renameProvider = true } }
+            or method == "textDocument/rename" and { changes = changes } or {}
+          vim.schedule(function() done(nil, answer) end)
+          return true, 1
+        end }
+    end })
+    assert(vim.wait(20000, function() return vim.lsp.get_client_by_id(id).initialized end, 5), "the server did not start")
+    local was_loaded = vim.fn.bufloaded(b)
+    vim.cmd("filetype on")
+    local result = use("rename_symbol", { path = a, line = 2, col = 8, new_name = "Uno" })
+    vim.cmd("filetype off")
+    vim.lsp.stop_client(id, true)
+    return { was_loaded, result, content("org/rename_a.org"), content("org/rename_b.org") }
+  ]=])
+  T.eq({ 0, true, (LIMITED:gsub("TODO One", "TODO Uno")), LIMITED }, { out[1], out[2].failed, out[3], out[4] })
+  has(out[2].text, "org/rename_b.org")
+end)
+
+test("a file with these properties cannot be deleted or leave the Org files, and it can move among them", function()
+  local out = child.lua([=[
+    local function there(name) return vim.fn.filereadable(folder .. name) == 1 end
+    local out = {}
+    for index, name in ipairs({ "/other/gone.org", "/org/gone.txt", "/org/moved.org" }) do
+      write("org/whole.org", LIMITED)
+      out[index] = { use("move_file", { from = folder .. "/org/whole.org", to = folder .. name }).failed, there("/org/whole.org"), there(name) }
+    end
+    write("org/whole.org", LIMITED)
+    out[4] = { use("delete_file", { path = folder .. "/org/whole.org" }).failed, there("/org/whole.org") }
+    out[5] = { use("delete_files", { paths = { folder .. "/org/whole.org" } }).failed, there("/org/whole.org") }
+    vim.fn.writefile(vim.split(LIMITED, "\n"), folder .. "/other/in.org")
+    out[6] = { use("move_file", { from = folder .. "/other/in.org", to = folder .. "/org/in.org" }).failed, there("/org/in.org") }
+    write("org/free.org", "* A\ntext")
+    out[7] = { use("delete_file", { path = folder .. "/org/free.org" }).failed, there("/org/free.org") }
+    return out
+  ]=])
+  T.eq({ { true, true, false }, { true, true, false }, { false, false, true }, { true, true }, { true, true }, { true, false }, { false, false } }, out)
+end)
+
+test("of several tool calls in one answer, each is checked by itself", function()
+  local out = child.lua([=[
+    local out, other = {}, folder .. "/other/plain.txt"
+    local function add(answers, ...) table.insert(out, { answers[1].failed, answers[2].failed, ... }) end
+    local path, before = open_limited("undo_read.org", true)
+    add(use_all({ "undo_edit", { path = path } }, { "read_file", { path = path } }), content("org/undo_read.org") == before)
+    path, before = open_limited("undo_edit.org", true)
+    local edit = { "edit_file", { path = path, old_string = "small", new_string = "big" } }
+    add(use_all({ "undo_edit", { path = path } }, edit), content("org/undo_edit.org") == before:gsub("small", "big"))
+    path, before = open_limited("edit_undo.org", true)
+    edit = { "edit_file", { path = path, old_string = "small", new_string = "big" } }
+    add(use_all(edit, { "undo_edit", { path = path, steps = 2 } }), content("org/edit_undo.org") == before:gsub("small", "big"))
+    path, before = open_limited("bulk_edit.org")
+    vim.fn.writefile({ "x" }, other)
+    find_in(path, 5)
+    edit = { "edit_file", { path = other, old_string = "x", new_string = "y" } }
+    add(use_all({ "bulk_replace", { pattern = "read", replacement = "exec" } }, edit), content("org/bulk_edit.org") == before)
+    write("org/grep.org", (LIMITED:gsub("read edit", "read rareword")))
+    find_in(other, 1)
+    local grep = { "grep", { pattern = "rareword", path = folder .. "/org", quickfix = true } }
+    local is_kept = use_all(grep, { "bulk_replace", { pattern = "rareword", replacement = "exec" } })
+    add(is_kept, content("org/grep.org"):find("rareword", 1, true) ~= nil)
+    path, before = open_limited("two_edits.org")
+    edit = { "edit_file", { path = path, old_string = "* TODO One", new_string = "intro\nmore\n* TODO One" } }
+    local patch = { "patch_file", { path = path, hunks = { { start_line = 9, end_line = 9, new_text = "large" } } } }
+    add(use_all(edit, patch), content("org/two_edits.org") == before:gsub("%* TODO One", "intro\nmore\n%0"):gsub("small", "large"))
+    path, before = open_limited("nested.org", true)
+    add(use_all({ "capture", { tool = "undo_edit", args = { path = path } } }, { "read_file", { path = path } }), content("org/nested.org") == before)
+    return out
+  ]=])
+  T.eq({ { true, false, true }, { true, false, true }, { false, true, true }, { true, false, true }, { false, true, true }, { false, false, true },
+    { true, false, true } }, out)
+end)
+
+test("a file that an earlier tool call of the same answer can change is not moved before it was checked", function()
+  local out = child.lua([=[
+    local outside, inside = folder .. "/other/later.org", folder .. "/org/later.org"
+    vim.fn.writefile({ "* A", "text" }, outside)
+    local edit = { "edit_file", { path = outside, old_string = "text", new_string = ":PROPERTIES:\n:TOOLS: exec\n:END:" } }
+    local first = use_all(edit, { "move_file", { from = outside, to = inside } })
+    local second = use_all({ "move_file", { from = outside, to = inside } })
+    write("org/gone.org", "* A\ntext")
+    local gone = { path = folder .. "/org/gone.org" }
+    local third = use_all({ "edit_file", { path = gone.path, old_string = "text", new_string = "more" } }, { "delete_file", gone })
+    local is_there = vim.fn.filereadable(gone.path)
+    local fourth = use_all({ "delete_file", gone })
+    return { first[1].failed, first[2].failed, second[1].failed, vim.fn.filereadable(inside), first[2].text, second[1].text,
+      { third[1].failed, third[2].failed, is_there, fourth[1].failed, vim.fn.filereadable(gone.path) }, third[2].text }
+  ]=])
+  T.eq({ false, true, true, 0 }, { out[1], out[2], out[3], out[4] })
+  T.eq({ false, true, 1, false, 0 }, out[7])
+  has(out[8], "Call this tool again in your next answer.")
+  has(out[5], "Call this tool again in your next answer.")
+  has(out[6], 'an agent cannot change TOOLS of "A"')
+end)
+
+test("changes of the org tools stay when a file tool of Straps runs in the same answer", function()
+  local out = child.lua([=[
+    write("org/store.org", "* DONE Old\n:PROPERTIES:\n:ID: old\n:BUDGET: 5\n:END:\n* Rest")
+    vim.cmd("silent edit! " .. folder .. "/org/store.org")
+    vim.fn.writefile({ "m" }, folder .. "/other/m.txt")
+    local at, revision = where("org/store.org", 1)
+    _G.notices = {}
+    local answers = use_all({ "org_archive", { file = folder .. "/org/store.org", at = at, revision = revision } },
+      { "move_file", { from = folder .. "/other/m.txt", to = folder .. "/other/n.txt" } })
+    local path = open_limited("insert.org")
+    local more = use_all({ "org_insert", { file = path, at = "id:one", place = "before", text = "* TODO Zero\nz" } },
+      { "patch_file", { path = path, hunks = { { start_line = 9, end_line = 9, new_text = "large" } } } })
+    return { answers[1].failed, answers[2].failed, content("org/store.org"), more[1].failed, more[2].failed, content("org/insert.org"), notices }
+  ]=])
+  T.eq({ false, false, "* Rest", false, false, {} }, { out[1], out[2], out[3], out[4], out[5], out[7] })
+  T.eq((LIMITED:gsub("%* TODO One", "* TODO Zero\nz\n%0"):gsub("small", "large")), out[6])
+end)
+
+test("the user's changes during the question stay, also if the user says no", function()
+  local out = child.lua([=[
+    local out = {}
+    vim.fn.writefile({ "m" }, folder .. "/other/p.txt")
+    for index, is_allowed in ipairs({ true, false }) do
+      local name = "org/opened" .. index .. ".org"
+      write(name, LIMITED)
+      during_question(function()
+        vim.cmd("silent edit! " .. folder .. "/" .. name)
+        vim.fn.setline(5, ":TOOLS: exec")
+        vim.cmd("silent write")
+      end, is_allowed)
+      local answers = use_all({ "move_file", { from = folder .. "/other/p.txt", to = folder .. "/other/q.txt" } })
+      out[index] = { answers[1].failed, content(name) == LIMITED:gsub("read edit", "exec") }
+      vim.fn.writefile({ "m" }, folder .. "/other/p.txt")
+      vim.fn.delete(folder .. "/other/q.txt")
+    end
+    local path, before = open_limited("unloaded.org")
+    find_in(path, 5)
+    during_question(function() vim.cmd("silent bdelete " .. vim.fn.bufnr(path)) end, true)
+    local answers = use_all({ "bulk_replace", { pattern = "read", replacement = "exec" } })
+    plain_question()
+    out[3] = { answers[1].failed, content("org/unloaded.org") == before }
+    return { out, notices }
+  ]=])
+  T.eq({ { false, true }, { true, true }, { true, true } }, out[1])
+  T.eq(1, #out[2])
+  has(out[2][1], 'an agent cannot change TOOLS of "One" in org/unloaded.org')
+end)
+
+test("the comparison reads the lines like the plugin, and allows every other change", function()
+  local out = child.lua([=[
+    local F = require("straps-org.file_limits")
+    local function problem(old, new) return F.problem(vim.split(old, "\n"), vim.split(new, "\n"), folder .. "/org/x.org") or "allowed" end
+    local limits = "\n:PROPERTIES:\n:BUDGET: %d\n:END:\n** Notes\nn"
+    local a, b = "* A" .. limits:format(5), "* B" .. limits:format(9)
+    local plain = "* TODO A :x:\nSCHEDULED: <2026-01-01 Thu>\n:PROPERTIES:\n:EFFORT: 1\n:END:\ntext\n* B\n* C"
+    local archived = "* A :ARCHIVE:" .. limits:format(5)
+    local adds = "* A\n:PROPERTIES:\n:TOOLS: read\n:TOOLS+: edit\n:END:"
+    return {
+      allowed = {
+        problem(a, "* TODO [#A] A :x:y:\nCLOSED: [2026-01-01 Thu]" .. limits:format(5) .. "\n* C\n** Notes\nm"),
+        problem("* P\n** Notes\n" .. b, b .. "\n* C\n** Notes"),
+        problem(a .. "\n" .. b, b .. "\n" .. a),
+        problem(a, (a:gsub("\n", "\r\n"))),
+        problem(a, "* COMMENT A" .. limits:format(5)),
+        problem(archived, a),
+        problem(a, a .. "\n#+begin_example\n#+PROPERTY: TOOLS exec\n:TOOLS: exec\n#+end_example"),
+        problem(plain, "* C\n* A\n:PROPERTIES:\n:EFFORT: 2\n:OTHER: x\n:END:\nother"),
+        problem(plain, "* A\nDEADLINE: <2026-01-02 Fri>\n:LOGBOOK:\n- Note\n:END:"),
+      },
+      refused = {
+        { "BUDGET", problem(a, (a:gsub("%*%* Notes", "* X\n%0"))) },
+        { "CHECK", problem("* A", "* A\n:PROPERTIES:\n:END: x\n:CHECK: tests\n:END:") },
+        { "CHECK", problem("* A", "* A\n:PROPERTIES:\n::a: 1\n:CHECK: tests\n:END:") },
+        { "TOOLS", problem("* A", "* A\r\n:PROPERTIES:\r\n:TOOLS: exec\r\n:END:\r\n") },
+        { "TOOLS", problem(adds, (adds:gsub("\n:TOOLS%+: edit", ""))) },
+        { "BUDGET", problem(archived, (archived:gsub("5", "6"))) },
+        { 'the ID of "One"', problem(LIMITED, (LIMITED:gsub(":ID: one", ":ID: other"))) },
+        { 'the ID of "One"', problem(LIMITED, (LIMITED:gsub(":ID: one\n", ""))) },
+      },
+    }
+  ]=])
+  for index, each in ipairs(out.allowed) do T.eq({ index, "allowed" }, { index, each }) end
+  for _, each in ipairs(out.refused) do has(each[2], "an agent cannot change " .. each[1]) end
+end)
+
+test("move_file and move_files keep the user's unsaved text, also with changed limits", function()
+  local out = child.lua([=[
+    local function there(name) return vim.fn.filereadable(folder .. "/org/" .. name) == 1 end
+    local out = {}
+    for _, tool in ipairs({ "move_file", "move_files" }) do
+      local from, to = tool .. "_a.org", tool .. "_b.org"
+      local path = open_limited(from)
+      local buf = vim.api.nvim_get_current_buf()
+      vim.api.nvim_buf_set_lines(buf, 4, 7, false, { ":TOOLS: exec", ":END:", "typed" })
+      local move = { from = path, to = folder .. "/org/" .. to }
+      local answers = use_all({ tool, tool == "move_file" and move or { moves = { move } } })
+      local wanted = LIMITED:gsub("read edit", "exec"):gsub("small", "typed")
+      local shown = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
+      table.insert(out, { answers[1].failed, there(from), there(to) and content("org/" .. to) == wanted, shown == wanted, vim.bo[buf].modified, #notices })
+    end
+    return out
+  ]=])
+  T.eq({ { false, false, true, true, false, 0 }, { false, false, true, true, false, 0 } }, out)
+end)
+
+test("calls that name their files wait only for these files, and a new, moved or nested file is waited for", function()
+  local out = child.lua([=[
+    local out, limits = {}, "* A\n:PROPERTIES:\n:TOOLS: exec\n:END:"
+    local function there(name) return vim.fn.filereadable(folder .. name) == 1 end
+    local function add(answers, ...) table.insert(out, { answers[1].failed, answers[2].failed, ... }) end
+    local function move(from, to) return { "move_file", { from = folder .. from, to = folder .. to } } end
+    add(use_all({ "write_file", { path = folder .. "/other/made.org", content = limits } }, move("/other/made.org", "/org/made.org")), there("/org/made.org"))
+    write("org/twice.org", LIMITED)
+    add(use_all(move("/org/twice.org", "/org/twice2.org"), move("/org/twice2.org", "/other/twice3.org")), there("/org/twice2.org"), there("/other/twice3.org"))
+    write("other/nested.org", "* A\ntext")
+    local nested = { tool = "edit_file", args = { path = folder .. "/other/nested.org", old_string = "* A\ntext", new_string = limits } }
+    add(use_all({ "capture", nested }, move("/other/nested.org", "/org/nested2.org")), there("/org/nested2.org"))
+    write("org/gone1.org", "* A") write("org/gone2.org", "* B") write("org/gone3.org", "* C")
+    add(use_all({ "delete_file", { path = folder .. "/org/gone1.org" } }, { "delete_files", { paths = { folder .. "/org/gone2.org" } } }), there("/org/gone1.org"), there("/org/gone2.org"))
+    add(use_all({ "org_insert", { file = folder .. "/org/twice2.org", text = "* TODO Zero" } }, { "delete_file", { path = folder .. "/org/gone3.org" } }), there("/org/gone3.org"))
+    return out
+  ]=])
+  T.eq({ { false, true, false }, { false, true, true, false }, { false, true, false }, { false, false, false, false }, { false, false, false } }, out)
+end)
+
+test("the plugin takes back only what the tool did, and leaves the text if it cannot tell", function()
+  local out = child.lua([=[
+    local out = {}
+    registry.define({ name = "tool.any_edit", kind = "tool", capability = "edit", doc = "Test",
+      input_schema = { type = "object", properties = vim.empty_dict() }, source = "return function(_, ctx) return _G.any_edit(ctx) end" }, { scope = "global" })
+    local function run(name, is_open, body)
+      write("org/" .. name, LIMITED)
+      local path = folder .. "/org/" .. name
+      if is_open then vim.cmd("silent edit! " .. path) end
+      local buf = is_open and vim.api.nvim_get_current_buf() or vim.fn.bufadd(path)
+      _G.notices = {}
+      _G.any_edit = function(ctx)
+        body(buf, path, ctx)
+        return "done"
+      end
+      use_all({ "any_edit", vim.empty_dict() })
+      local shown, tools = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n"), ":TOOLS: ([^\n]*)"
+      local told = (notices[1] or "nothing"):match("cannot tell who did it") or (notices[1] or "nothing"):match("took back") or notices[1] or "nothing"
+      out[name:gsub("%.org$", "")] = { told, content("org/" .. name):match(tools), shown:match(tools) or "", shown:find("typed", 1, true) ~= nil,
+        content("org/" .. name):find("typed", 1, true) ~= nil }
+    end
+    local function change(buf) vim.api.nvim_buf_set_lines(buf, 4, 5, false, { ":TOOLS: exec" }) end
+    local function add_text(buf) vim.api.nvim_buf_set_lines(buf, 6, 7, false, { "typed" }) end
+    local function command(buf, text) vim.api.nvim_buf_call(buf, function() vim.cmd("silent " .. text) end) end
+    local function save(buf) command(buf, "noautocmd write") end
+    local function load_quietly(buf)
+      local ignored = vim.o.eventignore
+      vim.o.eventignore = "all"
+      vim.fn.bufload(buf)
+      vim.o.eventignore = ignored
+    end
+    local function as_user(body)
+      local scope = registry.set_active_scope(nil)
+      body()
+      registry.set_active_scope(scope)
+    end
+    run("user_save.org", false, function(buf) as_user(function() load_quietly(buf) change(buf) command(buf, "write") end) end)
+    run("quiet.org", false, function(buf) load_quietly(buf) change(buf) save(buf) end)
+    vim.cmd("filetype on")
+    run("detected.org", false, function(buf)
+      registry.call("fn.load_file_buf", buf)
+      change(buf)
+      save(buf)
+    end)
+    vim.cmd("filetype off")
+    run("user_after.org", true, function(buf)
+      add_text(buf)
+      as_user(function() change(buf) end)
+    end)
+    run("user_before.org", true, function(buf)
+      as_user(function() add_text(buf) end)
+      change(buf)
+      save(buf)
+    end)
+    run("unsaved.org", true, function(buf)
+      as_user(function() add_text(buf) end)
+      change(buf)
+    end)
+    run("other_program.org", true, function(buf, path)
+      change(buf)
+      save(buf)
+      vim.fn.writefile({ "* X", ":TOOLS: disk" }, path)
+    end)
+    run("closed.org", true, function(buf) change(buf) save(buf) vim.cmd("silent bdelete " .. buf) end)
+    run("read_again.org", true, function(buf) change(buf) save(buf) command(buf, "edit!") end)
+    for name, how in pairs({ named = "file", saved_as = "saveas!" }) do
+      run(name .. ".org", true, function(buf, path)
+        as_user(function()
+          change(buf)
+          add_text(buf)
+        end)
+        command(buf, how .. " " .. path:gsub("%.org$", "_new.org"))
+      end)
+    end
+    run("named_first.org", true, function(buf, path)
+      command(buf, "saveas! " .. path:gsub("%.org$", "_new.org"))
+      change(buf)
+      save(buf)
+    end)
+    registry.remove("tool.any_edit", { scope = "global" })
+    return out
+  ]=])
+  local unsure, back, old, new = "cannot tell who did it", "took back", "read edit", "exec"
+  T.eq({
+    user_save = { unsure, new, new, false, false }, quiet = { unsure, new, new, false, false }, detected = { back, old, old, false, false }, user_after = { unsure, old, new, true, false },
+    user_before = { back, old, old, true, true }, unsaved = { back, old, old, true, false }, other_program = { unsure, "disk", new, false, false },
+    closed = { unsure, new, "", false, false }, read_again = { unsure, new, new, false, false }, named = { "nothing", old, new, true, false },
+    saved_as = { "nothing", old, new, true, false }, named_first = { back, old, old, false, false },
+  }, out)
+end)
+
+test("a change of a language server during a move is found before or after the next move", function()
+  local out = child.lua([=[
+    local out = {}
+    for _, place in ipairs({ "org", "other" }) do
+      local a, b = ("%s/org/server_%s_a.org"):format(folder, place), ("%s/%s/server_%s_b.org"):format(folder, place, place)
+      vim.fn.writefile({ "* A", "text" }, a)
+      vim.fn.writefile({ "* B", "text" }, b)
+      vim.cmd("silent edit! " .. a)
+      vim.bo.filetype = "org"
+      local at = { line = 1, character = 0 }
+      local edits = { { range = { start = at, ["end"] = at }, newText = ":PROPERTIES:\n:TOOLS: exec\n:END:\n" } }
+      local id = vim.lsp.start({ name = "moves_" .. place, root_dir = folder, cmd = function()
+        return { is_closing = function() return false end, terminate = function() end, notify = function() return true end,
+          request = function(method, _, done)
+            local answer = method == "initialize" and { capabilities = { workspace = { fileOperations = { willRename = { filters = {} } } } } }
+              or method == "workspace/willRenameFiles" and { changes = { [vim.uri_from_fname(b)] = edits } } or {}
+            vim.schedule(function() done(nil, answer) end)
+            return true, 1
+          end }
+      end })
+      assert(vim.wait(20000, function() return vim.lsp.get_client_by_id(id).initialized end, 5), "the server did not start")
+      _G.notices = {}
+      local to = a:gsub("_a%.org$", "_d.org")
+      vim.cmd("filetype on")
+      local answers = use_all({ "move_file", { from = a, to = (a:gsub("_a%.org$", "_c.org")) } }, { "move_file", { from = b, to = to } })
+      vim.cmd("filetype off")
+      vim.lsp.stop_client(id, true)
+      out[#out + 1] = { answers[1].failed, answers[2].failed, vim.fn.readfile(to)[3] or "none", notices }
+    end
+    return out
+  ]=])
+  T.eq({ { true, false, "none" }, { false, true, ":TOOLS: exec" } }, { { out[1][1], out[1][2], out[1][3] }, { out[2][1], out[2][2], out[2][3] } })
+  has(out[1][4][1], "straps-org took back all changes of the tool in this file and saved it")
+  has(out[2][4][1], 'an agent cannot change TOOLS of "B" in other/server_other_b.org, but it happened')
+end)
+
+test("single returns, a byte order mark, AGENT and a taken title are seen", function()
+  local out = child.lua([=[
+    local F = require("straps-org.file_limits")
+    local function problem(old, new) return F.problem(vim.split(old, "\n"), vim.split(new, "\n"), folder .. "/org/x.org") or "allowed" end
+    local drawer, mark = "\n:PROPERTIES:\n:%s: 5\n:END:", "\239\187\191"
+    local limited, plain = "* A" .. drawer:format("BUDGET"), "* A\ntext"
+    return {
+      problem(limited, (limited:gsub(":PROPERTIES:", "%0\r"))),
+      problem(limited, (limited:gsub(":BUDGET: 5", "%0\r"))),
+      problem(plain, mark .. limited),
+      problem(plain, mark .. "#+PROPERTY: BUDGET 5\n" .. plain),
+      problem("#+PROPERTY: BUDGET 5\n* A", mark .. "#+PROPERTY: BUDGET 5\n* A"),
+      problem(plain .. "\n* Task" .. drawer:format("AGENT"), plain),
+      problem("* Final\n* Draft" .. drawer:format("BUDGET"), "* Final" .. drawer:format("BUDGET")),
+      problem(limited .. "\n** Task", limited),
+      problem(plain, mark .. plain),
+      problem(limited, (limited:gsub("\n", "\r\n"))),
+      problem(limited, (limited:gsub("^[^\n]*\n[^\n]*", function(text) return (text:gsub("\n", "\r\n")) .. "\r" end))),
+    }
+  ]=])
+  local wanted = { 'an agent cannot change BUDGET of "A"', "allowed", 'an agent cannot change BUDGET of "A"', "an agent cannot change BUDGET for the file",
+    "an agent cannot change BUDGET for the file", 'an agent cannot remove "Task", because this heading has AGENT',
+    'an agent cannot change BUDGET of "Final" in an edit that also removes or renames a heading', "allowed", "allowed", "allowed",
+    'an agent cannot change BUDGET of "A"' }
+  T.eq(wanted, out)
+end)
+
+test("a session that was closed and opened again is still checked", function()
+  local out = child.lua([=[
+    use_all({ "read_file", { path = open_limited("before.org") } })
+    local file, first = sessions.path(session), session
+    vim.cmd("silent bdelete " .. session)
+    local again = require("straps.state").open_session_file(file)
+    local path, before = open_limited("reopened.org", true)
+    local undo = { "undo_edit", { path = path } }
+    local one = use_all(undo)[1].failed
+    local is_kept = content("org/reopened.org") == before
+    return { again == first, one, is_kept }
+  ]=])
+  T.eq({ true, true, true }, out)
+end)
+
+test("the check of an edit does not take long in a file with 3,000 headings", function()
+  local out = child.lua([=[
+    local lines = { "#+PROPERTY: BUDGET 1000" }
+    for number = 1, 3000 do
+      vim.list_extend(lines, { "* TODO Heading " .. number, ":PROPERTIES:", ":ID: id" .. number, ":BUDGET: 5", ":END:", "Text " .. number .. ";" })
+    end
+    write("org/large.org", lines)
+    vim.cmd("silent edit! " .. folder .. "/org/large.org")
+    local guard, best, last = require("straps-org.file_tools"), { math.huge, math.huge }, "Text 1500;"
+    local approve = guard.approve
+    for number = 1, 30 do
+      local is_on = number % 2 == 0
+      sessions.guard("properties", is_on and function(...) return guard.before(...) end or function() end)
+      sessions.guard_result("properties", is_on and function(...) return guard.after(...) end or function() end)
+      guard.approve = is_on and approve or function() end
+      local new = ("Text 1500+%d;"):format(number)
+      local start = vim.uv.hrtime()
+      local result = use("edit_file", { path = folder .. "/org/large.org", old_string = last, new_string = new })
+      local index = is_on and 1 or 2
+      best[index], last = math.min(best[index], (vim.uv.hrtime() - start) / 1e6), new
+      assert(not result.failed, result.text)
+    end
+    vim.cmd("silent bwipeout!")
+    vim.uv.fs_unlink(folder .. "/org/large.org")
+    return best
+  ]=])
+  assert(out[1] - out[2] <= 500, ("%.1f ms with the check, %.1f ms without it"):format(out[1], out[2]))
 end)
 
 child.stop()

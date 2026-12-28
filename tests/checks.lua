@@ -303,6 +303,7 @@ test("the warning about changed files needs a step that can change files", funct
   end
   T.eq(0, (shown("read org_update", "read org_update", "read edit")))
   T.eq(1, (shown("read edit org_update", "read org_update")))
+  T.eq(1, (shown("read delete org_update", "read org_update")))
   T.eq(1, (shown("read org_update", "read exec org_update")))
   T.eq(1, (shown("read org_update exec", "read org_update")))
   local _, out = shown("read org_update", "read org_update", "read")

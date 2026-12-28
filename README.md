@@ -118,7 +118,7 @@ Press `<Leader>ovv` on the block. A question shows the whole text that bash gets
 :END:
 ```
 
-The agent of this heading may use tools that read, and `org_update`. It stops after the answer that crosses 200,000 tokens, counted from the moment when you start or continue it. These limits are not a sandbox. If `exec` is allowed, a shell command can get around them, and with `edit` the file tools of Straps can change these lines for the next start. See `:help straps-org-agent-limits`.
+The agent of this heading may use tools that read, and `org_update`. It stops after the answer that crosses 200,000 tokens, counted from the moment when you start or continue it. The tools of Straps that edit files cannot change these lines. These limits are not a sandbox: if `exec` is allowed, a shell command can get around them. See `:help straps-org-agent-limits`.
 
 ## Plans
 
