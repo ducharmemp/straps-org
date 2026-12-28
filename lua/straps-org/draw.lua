@@ -590,6 +590,9 @@ local function heading_line(painter, heading)
   if columns.comment then painter:color(row, columns.comment[1], columns.comment[2], "StrapsOrgFaint") end
   painter:color(row, first, last, heading.commented and "StrapsOrgFaint" or title)
   if columns.tags then painter:color(row, columns.tags[1], columns.tags[2], "StrapsOrgTag") end
+  if painter.drawn[row] == "closed" and heading.subtree_end == row + 1 then
+    painter:add(row, #line, { virt_text = { { (" "):rep(painter.width) } }, virt_text_pos = "inline" })
+  end
   local already = #painter.marks
   painter:span(row, first, last, "title")
   if painter.plain[row] then return end
@@ -692,8 +695,8 @@ local function free_last_row(win, row, line, width, is_open, starts, set)
   local border, before = (count - 1) * width, fn.virtcol({ row + 1, #line }, true, win)[1] - 1
   local row_start = border + indentation(win, line, width)
   if before > row_start then return used end
-  if before < border then set(#line - 1, { virt_text = { { (" "):rep(border - before) } }, virt_text_pos = "inline" }) end
-  return display((" "):rep(row_start) .. (vim.wo[win].list and not has_sign(win, "tab") and "^I" or "\t"))
+  set(#line - 1, { virt_text = { { (" "):rep(math.max(0, border - before) + 1) } }, virt_text_pos = "inline" })
+  return display((" "):rep(row_start + 1) .. (vim.wo[win].list and not has_sign(win, "tab") and "^I" or "\t"))
 end
 
 local ABOVE_PADDING = 4097
@@ -857,9 +860,35 @@ local function lay_word(win, held, buf, mark, line, width)
   lay_over(held, buf, row, info, over, laid)
 end
 
+local function text_rows(win, row)
+  local height = api.nvim_win_text_height(win, { start_row = row, end_row = row })
+  return height.all - height.fill
+end
+
+local function free_cells(win, buf, held, inline, row, col, width)
+  local info = fn.getwininfo(win)[1]
+  held.is_measured_early = held.is_measured_early or info.width - info.textoff ~= width
+  add_inline(buf, held.ns, inline, row, col, { virt_text = {} })
+  local known = inline[row .. ":" .. col]
+  local function rows_with(count)
+    local text = vim.list_extend(vim.list_slice(known.chunks), count > 0 and { { (" "):rep(count) } } or {})
+    api.nvim_buf_set_extmark(buf, held.ns, row, col, { id = known.id, virt_text = text, virt_text_pos = "inline", strict = false })
+    return text_rows(win, row)
+  end
+  local rows, free, too_many = rows_with(0), 0, width
+  while too_many - free > 1 do
+    local middle = math.floor((free + too_many) / 2)
+    if rows_with(middle) > rows then too_many = middle else free = middle end
+  end
+  rows_with(0)
+  return free
+end
+
 local function tail_mark(win, held, buf, mark, line, width, inline)
   local ns, info = held.ns, mark.info
-  local total = fn.virtcol({ mark[1] + 1, "$" }, false, win) - 1
+  local rows = text_rows(win, mark[1])
+  local free = vim.wo[win].wrap and free_cells(win, buf, held, inline, mark[1], #line, width)
+  local second = rows == 2 and free == 0 and #line - 1 or #line
   local last_on_second = fn.virtcol({ mark[1] + 1, #line }, false, win) > width
   local function both()
     local places = strap.places(info, mark.title[1][1], mark.title[1][2])
@@ -867,13 +896,14 @@ local function tail_mark(win, held, buf, mark, line, width, inline)
     held.places[mark[1]] = places
     for index, chunks in ipairs(lines or {}) do
       chunks[#chunks + 1] = { (" "):rep(width - strap.width_of(chunks)) }
-      lines[index] = { index == 1 and 0 or #line - 1, 0, chunks }
+      lines[index] = { index == 1 and 0 or second, 0, chunks }
     end
     return lines
   end
-  local pair = vim.wo[win].wrap and last_on_second and total <= 2 * width and both()
+  local pair = vim.wo[win].wrap and last_on_second and rows <= 2 and both()
+  if pair and rows == 1 then add_inline(buf, ns, inline, mark[1], #line, { virt_text = { { (" "):rep(free + 1) } } }) end
   if pair then return lay_over(held, buf, mark[1], info, both, pair) end
-  local used = total % width
+  local used = (free and width - free or fn.virtcol({ mark[1] + 1, "$" }, false, win) - 1) % width
   local least = strap.least(info, true)
   if least == 0 then return end
   local wraps = used > 0 and used + least > width
@@ -1178,21 +1208,25 @@ function M.reset(win)
   if not held then return end
   if api.nvim_buf_is_valid(held.buf) then api.nvim_buf_clear_namespace(held.buf, held.ns, 0, -1) end
   held.drawn, held.hidden, held.below, held.tails, held.edges, held.requests, held.over = {}, {}, {}, {}, {}, {}, {}
-  held.late, held.places = {}, {}
+  held.late, held.places, held.is_measured_early = {}, {}, nil
 end
 
 function M.width(win)
-  local info = fn.getwininfo(win == 0 and api.nvim_get_current_win() or win)[1]
-  return info.width - info.textoff
+  win = win == 0 and api.nvim_get_current_win() or win
+  local info, held = fn.getwininfo(win)[1], windows[win]
+  local is_own = held and held.buf == info.bufnr and vim.wo[win].statuscolumn:find("straps-org", 1, true)
+  return info.width - (is_own and held.rail or info.textoff)
 end
 
 function M.check_width(win)
   local held = windows[win]
-  if not held or held.checking or held.width == M.width(win) then return end
+  if held then held.rail = fn.getwininfo(win)[1].textoff end
+  if not held or held.checking or held.width == M.width(win) and not held.is_measured_early then return end
   held.checking = true
   vim.schedule(function()
     held.checking = nil
     if windows[win] ~= held or not api.nvim_win_is_valid(win) then return end
+    if held.is_measured_early then M.reset(win) end
     M.refresh(win)
     api.nvim__redraw({ win = win, valid = false })
   end)
@@ -1262,7 +1296,9 @@ api.nvim_set_decoration_provider(MISSING, {
     missing = held and held.buf == buf and missing_rows(win, held) or nil
     return missing ~= nil
   end,
-  on_line = function(_, _, buf, row)
+  on_line = function(_, win, buf, row)
+    if row ~= missing.row then return end
+    missing = missing_rows(win, windows[win]) or {}
     if row ~= missing.row then return end
     api.nvim_buf_set_extmark(buf, MISSING, row, 0, { ephemeral = true, virt_text = missing.chunks, virt_text_win_col = 0,
       priority = ABOVE_ROOM + 1 })

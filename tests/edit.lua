@@ -336,8 +336,8 @@ end)
 test("a failing caller does not stop the next request", function()
   local path = new_file("a\n")
   local errors = {}
-  local schedule = vim.schedule
-  vim.schedule = function(call) schedule(function() local ok, err = pcall(call) if not ok then errors[#errors + 1] = err end end) end
+  local notify = vim.notify
+  vim.notify = function(message, level) errors[#errors + 1] = { message:find("caller", 1, true) ~= nil, level } end
   local first
   edit.apply({ actor = AGENT, file = path, text = text("a", "b") }, function(result)
     first = result
@@ -345,8 +345,8 @@ test("a failing caller does not stop the next request", function()
   end)
   local second = run(AGENT, path, { text = text("b", "c") })
   vim.wait(200, function() return #errors > 0 end)
-  vim.schedule = schedule
-  T.eq({ true, true, 1 }, { first.ok, second.ok, #errors })
+  vim.notify = notify
+  T.eq({ true, true, { { true, vim.log.levels.ERROR } } }, { first.ok, second.ok, errors })
 end)
 
 test("a request made by a listener is applied after the edit that it hears of", function(_, group)

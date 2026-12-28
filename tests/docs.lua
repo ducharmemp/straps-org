@@ -522,10 +522,16 @@ local function plan_reasons()
     return text:find("answer_key(", 1, true) and vim.list_extend(out, answers) or out
   end
   answers = named(code:match("\nlocal function answer_key.-\nend\n"))
+  local help = {}
   local ways = quoted_names(code:match("local how = ([^\n]*)"):gsub('state%.%w+ == "%l+"', ""):gsub('"budget used up"', '"budget-used-up"'))
   for line in code:gsub("local function pause%b()", ""):gmatch("[^\n]+") do
+    help = line:find("^  local help = ") and named(line) or help
     local rest = line:match("pause%([%w. ]+, (.*)$") or line:match("pause%(last and last%.id, (.*)$")
-    local word = rest and rest:match('^"([^"]+)"')
+    local word = rest and (rest:match('^"([^"]+)"') or rest:match('^%("([^"]+)"%):format'))
+    if word and word:find("^its check") then
+      word = (word:gsub("%%s, because %%s", "has not run, because REASON"):gsub("%%s", "failed"):gsub("^its check $", "its check failed"))
+      if rest:find(", help, ", 1, true) then add(word, help) end
+    end
     if word == "changed since your yes" then
       add("WHAT changed since your yes", named(rest))
     elseif word == "gone" then
@@ -574,6 +580,18 @@ T.test("the help gives each reason for a pause of a plan with the keys that help
   end
   T.eq(sorted(vim.tbl_keys(reasons)), sorted(found))
   T.eq(true, #found > 15)
+end)
+
+T.test("the help names each reason for which a check has not run, and the numbers of a check", function()
+  local code, reasons, found = source("plan"):match("\nlocal function why_held_back.-\nend\n"), {}, {}
+  for text in code:gmatch('return "([^"]+)"') do reasons[(text:gsub(": $", ": WHY"))] = true end
+  for _, line in ipairs(below("straps-org-plan-pause")) do found[#found + 1] = line:match("^          (%l.*)$") end
+  T.eq(sorted(vim.tbl_keys(reasons)), sorted(found))
+  local check, text = source("check"), table.concat(below("straps-org-plan-checks"), " "):gsub("%s+", " ")
+  local lines, bytes = check:match("MOST_LINES = (%d+)"), check:match("MOST_BYTES = (%d+)")
+  T.eq({ lines, (bytes:gsub("(%d%d%d)$", ",%1")) }, { text:match("at most (%d+) lines and ([%d,]+) bytes") })
+  T.eq(source("sessions"):match("\nlocal WAKES = (%d+)"), text:match("at most (%d+) times until you write to the session"))
+  T.eq("A passed check says only what its command tests.", vim.trim(text):match("Checks~ (.-%.)"))
 end)
 
 T.test("the help gives each cause for the wait of a plan, its times and its keys", function()

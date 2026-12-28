@@ -2283,6 +2283,39 @@ test("another source asks before it replaces an export, and links follow the fol
   has(H.get("out/index.html"), 'src="../pic.png"')
 end)
 
+test("one message names every problem of an export", function()
+  local function text_with(count)
+    local lines = { "* A" }
+    for at = 1, count do lines[at + 1] = ("[[gone%d]]"):format(at) end
+    return table.concat(lines, "\n")
+  end
+  H.begin({ ["five.org"] = text_with(5), ["seven.org"] = text_with(7) })
+  local function told_for(name, count)
+    H.edit(name, 2)
+    child.notices()
+    T.eq({ "answer", 1 }, child.kind("gone" .. count, function() child.keys(",eh") end))
+    local told = child.notices()
+    T.eq(1, #told)
+    for at = 1, count do has(told[1], ("the link gone%d leads nowhere"):format(at)) end
+    lacks(told[1], ":messages")
+    return told[1]
+  end
+  lacks(told_for("five.org", 5), "\n")
+  has(told_for("seven.org", 7), "seven.html. 7 problems:\n")
+  child.lua([=[
+    _G.usual_file = require("straps-org.export").file
+    require("straps-org.export").file = function(job, done)
+      return usual_file(job, function(...)
+        local given = { ... }
+        vim.defer_fn(function() done(unpack(given, 1, 3)) end, 50)
+      end)
+    end
+  ]=])
+  child.notices()
+  T.eq({ "show", 1 }, child.kind("gone7", function() child.keys(",eh") end))
+  child.lua("require('straps-org.export').file = usual_file")
+end)
+
 test("own exporters and the file name of the document", function()
   H.begin({ ["a.org"] = "#+export_file_name: out/named\n* One\ntext" },
     [[{ exporters = { z = { about = "words", name = "words", run = function(doc, as) return as.markdown():upper(), "up" end } } }]])

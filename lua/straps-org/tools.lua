@@ -3,9 +3,9 @@ local list = require("straps-org.tool_list")
 local sessions = require("straps-org.sessions")
 
 local address, change, config = on_first_use("address"), on_first_use("change"), on_first_use("config")
-local date, disk, edit = on_first_use("date"), on_first_use("disk"), on_first_use("edit")
+local date, depends, disk, edit = on_first_use("date"), on_first_use("depends"), on_first_use("disk"), on_first_use("edit")
 local index, parse, paths = on_first_use("index"), on_first_use("parse"), on_first_use("paths")
-local transfer, when = on_first_use("transfer"), on_first_use("when")
+local limits, transfer, when = on_first_use("limits"), on_first_use("transfer"), on_first_use("when")
 local query, structure, text = on_first_use("query"), on_first_use("structure"), on_first_use("text")
 
 local M = {}
@@ -48,6 +48,12 @@ local NEXT = {
 
 local LEAVE_OUT = "Leave these lines out of the text, or put a comma in front of them inside an example block."
 local STEPS = {
+  { "no heading in this file has the ID", "", has_names = true },
+  { "previous, but no heading", "Add the heading after the one that it waits for, or name that one. ", has_names = true },
+  { "wait for each other in a circle", "Leave one of these connections out of DEPENDS." },
+  { "is the ID of the file, and not of a heading", "", has_names = true },
+  { "DEPENDS is empty", "", has_names = true },
+  { "more than one heading in this file has the ID", "Name another heading, or ask the user which of them keeps the ID." },
   { "this place needs a heading", "Give at, the address of the heading that it goes beside, or use the place first or last." },
   { "cannot go above the top level", "Give the first heading the fewest stars, or add each heading with its own call." },
   { "a later heading is above the first one", "Give the first heading the fewest stars, or add each heading with its own call." },
@@ -87,10 +93,11 @@ local CLOCK_STEPS = {
 local RAW_TEXT = "Read the heading again with org_read, and write these lines with org_patch."
 local READ_AGAIN = "Read the file again with org_read, and correct the call."
 
-local STAYS = "Leave the heading where it is, or choose a place whose TOOLS, MODEL, BUDGET and DEPENDS are not wider. "
+local STAYS = "Leave the heading where it is, or choose a place whose TOOLS, MODEL, BUDGET, DEPENDS and CHECK are not wider. "
   .. "Otherwise ask the user to move it."
 local KEEP_LINES = "Keep the lines with these properties as they are, and change only the other text. "
   .. "A heading with AGENT belongs to an agent. Ask the user to release it before you remove it."
+local ONLY_NEW_STEPS = " You can write DEPENDS only with org_insert or org_capture, at the headings that they add."
 local NEXT_FOR = {
   org_move = { protected = STAYS, overlap = "Choose a place outside the heading that you move.",
     duplicate_id = "The other file has a heading with this ID already. Ask the user which of the two stays." },
@@ -547,6 +554,11 @@ local function buffer_differs(path)
   return not ok or not vim.deep_equal(lines, on_disk)
 end
 
+local function names_of_steps(tool)
+  return "DEPENDS names headings of the same file: previous, the ID of a heading, or step:NAME with :ID: step:NAME at a heading of "
+    .. "this text." .. (tool == "org_insert" and " For an existing heading, give NAME and its address in steps." or "")
+end
+
 local function next_step(problem, tool, path)
   if problem.reason == "disk_changed" and buffer_differs(path) then return ASK_TO_SAVE end
   if problem.reason == "missing" and not vim.uv.fs_stat(path) then
@@ -560,12 +572,14 @@ local function next_step(problem, tool, path)
     for _, step in ipairs(STEPS) do
       if message:find(step[1], 1, true) then
         local lines = step[2]:find("%s", 1, true) and file_lines(path) or {}
-        return (step[2]:gsub("%%s", ("The file has %d lines."):format(#lines)))
+        return (step[2]:gsub("%%s", ("The file has %d lines."):format(#lines))) .. (step.has_names and names_of_steps(tool) or "")
       end
     end
     return (tool == "org_update" or tool == "org_insert" or tool == "org_capture") and RAW_TEXT or READ_AGAIN
   end
-  return NEXT_FOR[tool] and NEXT_FOR[tool][problem.reason] or NEXT[problem.reason]
+  local step = NEXT_FOR[tool] and NEXT_FOR[tool][problem.reason] or NEXT[problem.reason]
+  local is_depends = problem.reason == "protected" and message:find("cannot change DEPENDS", 1, true)
+  return is_depends and step .. ONLY_NEW_STEPS or step
 end
 
 local function refuse_for(problem, path, place, ctx, tool)
@@ -1310,12 +1324,80 @@ local function target_of(input, ctx, may_be_new)
   return { path = path, at = { preamble = true }, entry = entry }
 end
 
-local function insert(tool, ctx, place, where, lines, create)
-  local id_check = refuse_used_ids(vim.tbl_keys(address.ids(parse.outline(lines, place.entry.settings))), ctx)
+local function existing_steps(given, place, ctx)
+  local ids, operations, made, by_heading = {}, {}, {}, {}
+  for _, name in ipairs(vim.fn.sort(vim.tbl_keys(given or {}))) do
+    if not name:find("^[%w_-]+$") then refuse("A name in steps holds only letters, digits, _ and -, without step: in front.") end
+    if type(given[name]) ~= "string" then refuse(("steps gives no address for %s. %s."):format(name, ADDRESS_FORMS)) end
+    if not (vim.uv.fs_stat(place.path) or buffer_lines(place.path)) then refuse("The file is new, so it has no heading for steps.") end
+    local id = decoded(given[name]).id
+    if id and not address.ids(place.entry.outline)[id] then
+      refuse(("No heading in %s has the ID %s. steps names only headings of the file that gets the text."):format(
+        named(place.path), quoted(id)))
+    end
+    local found = located(place.path, given[name], ctx)
+    if not found.heading then refuse(("steps gives no heading for %s. %s."):format(name, ADDRESS_FORMS)) end
+    local index = found.heading.index
+    ids[name] = by_heading[index] or parse.property(parse.properties(found.entry.outline, found.heading), "ID")
+    if not ids[name] or ids[name] == "" then
+      ids[name] = address.new_id()
+      made[name] = ids[name]
+      operations[#operations + 1] = { op = "set", at = found.at, properties = { { name = "ID", value = ids[name] } },
+        revisions = { metadata = address.revisions(found.entry.outline, found.heading).metadata } }
+    end
+    by_heading[index] = ids[name]
+  end
+  return ids, operations, made
+end
+
+local function step_facts(new, made)
+  local out = {}
+  for _, name in ipairs(vim.fn.sort(vim.tbl_keys(made))) do out[#out + 1] = ("step:%s has the ID %s"):format(name, made[name]) end
+  if #depends.read(new).list > 0 then
+    out[#out + 1] = "The headings with DEPENDS do not start by themselves. The user reads the plan and starts it."
+  end
+  return out
+end
+
+local function misplaced_warnings(lines, new)
+  local out = {}
+  if not vim.iter(lines):any(function(line) return line:upper():find(":DEPENDS", 1, true) ~= nil end) then return out end
+  for _, heading in ipairs(new.headings) do
+    for _, each in ipairs(require("straps-org.plan_question").misplaced(new, heading)) do
+      if each.name == "DEPENDS" then
+        out[#out + 1] = ("the line %s does not count, because it is not in the drawer directly below the heading. Tell the user"):format(
+          quoted(vim.trim(lines[each.line])))
+      end
+    end
+  end
+  return out
+end
+
+local function budget_warnings(result, count)
+  local outline = opened(result.path).outline
+  local found, first = address.find(outline, result.results[1].address)
+  if not found or not first then return {} end
+  local added = vim.list_slice(outline.headings, first.index, first.index + count - 1)
+  local is_step = depends.connected(outline, added)
+  local without = vim.tbl_filter(function(each) return is_step[each] and not each.done and not limits.read(outline, each).budget end, added)
+  if #without == 0 then return {} end
+  return { ("the user cannot start a plan with these steps, because they have no BUDGET: %s. Tell the user to add it at the steps, "
+    .. "at a heading above them or in a #+PROPERTY line"):format(quoted_list(vim.tbl_map(address.title, without))) }
+end
+
+local function insert(tool, ctx, place, where, lines, create, steps)
+  local given, operations, made = existing_steps(steps, place, ctx)
+  local named_lines, names = depends.with_ids(lines, place.entry.settings, given, address.ids(place.entry.outline))
+  if not named_lines then refuse(("Not done: %s. %s"):format(names, names_of_steps(tool))) end
+  lines = named_lines
+  local new = parse.outline((structure.escape_literals(lines)), place.entry.settings)
+  local id_check = refuse_used_ids(vim.tbl_keys(address.ids(new)), ctx)
   local warnings = heading_warnings(lines, place.entry.settings)
-  local operation = { op = "insert", at = place.at, place = where or "last", lines = lines }
-  local result = apply(tool, ctx, { file = place.path, operations = { operation }, create = create }, id_check, place)
-  return report(ctx, result, { place_text(result.results[1]) }, warnings)
+  table.insert(operations, 1, { op = "insert", at = place.at, place = where or "last", lines = lines })
+  local result = apply(tool, ctx, { file = place.path, operations = operations, create = create }, id_check, place)
+  local facts = step_facts(new, vim.tbl_extend("force", made, names))
+  vim.list_extend(vim.list_extend(warnings, misplaced_warnings(lines, new)), budget_warnings(result, #new.headings))
+  return report(ctx, result, vim.list_extend({ place_text(result.results[1]) }, facts), warnings)
 end
 
 function runs.org_insert(input, ctx)
@@ -1324,7 +1406,7 @@ function runs.org_insert(input, ctx)
     refuse("The text must start with a heading, such as * TODO Title. To change a text, use org_update.")
   end
   local place = target_of(input, ctx, input.create or false)
-  return insert("org_insert", ctx, place, input.place, lines, input.create)
+  return insert("org_insert", ctx, place, input.place, lines, input.create, input.steps)
 end
 
 local MAKE_FILE = "Choose a file that org_read without a file lists, or make this one first with org_insert and create = true."

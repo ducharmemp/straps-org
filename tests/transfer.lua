@@ -103,7 +103,7 @@ T.test("an agent cannot move a heading to a place that limits it less", function
   local result, problem = within(archive, { op = "archive", at = at("P", "H") }, agent)
   T.eq({ "protected", 'an agent cannot move "H" there, because TOOLS would limit it less' }, { result, problem.message })
   T.eq(true, (within("#+ARCHIVE: ::* Old\n* H" .. read, { op = "archive", at = at("H") }, agent)):find("* Old\n** H\n", 1, true) ~= nil)
-  for _, name in ipairs({ "TOOLS", "MODEL", "BUDGET", "DEPENDS" }) do
+  for _, name in ipairs({ "TOOLS", "MODEL", "BUDGET", "DEPENDS", "CHECK" }) do
     local line = "\n#+PROPERTY: " .. name .. " x"
     T.eq({ name, "protected" }, { name, reason("* A" .. line .. "\n* B", "* C", at("A")) })
     T.eq({ name, "protected" }, { name, reason("* A" .. line .. "\n* B" .. line, "* C", at("A")) })

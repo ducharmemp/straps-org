@@ -1,6 +1,7 @@
 local config = require("straps-org.config")
 local look = require("straps-org.look")
 local mend = require("straps-org.mend")
+local messages = require("straps-org.messages")
 local records = require("straps-org.records")
 
 local function later(name)
@@ -250,7 +251,7 @@ local function give_up()
     effects, figures, started = {}, {}, {}
     vim.on_key(nil, KEYS)
     stop_timer()
-    pcall(vim.notify, "straps-org: the animations stopped after an error", vim.log.levels.WARN)
+    messages.show("straps-org: the animations stopped after an error")
   end)
 end
 

@@ -7,6 +7,7 @@ local draw = require("straps-org.draw")
 local grid = require("straps-org.grid")
 local mappings = require("straps-org.mappings")
 local menu = require("straps-org.menu")
+local messages = require("straps-org.messages")
 local parse = require("straps-org.parse")
 
 local M = {}
@@ -297,7 +298,7 @@ local function change_date(by, whole_day, key)
   if not number and not M.date(by, whole_day, true) then return plain(key) end
   if number and not vim.bo.modifiable then return plain(key) end
   local function change(count, column_lost)
-    if column_lost then return vim.notify("Org: open the heading to repeat this change", vim.log.levels.WARN) end
+    if column_lost then return messages.answer("Org: open the heading to repeat this change") end
     if count and count > 0 then by = by < 0 and -count or count end
     if M.date(by, whole_day) or not number then return end
     change_ahead(by, key)

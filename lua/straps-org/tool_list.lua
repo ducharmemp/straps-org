@@ -98,11 +98,20 @@ local files = {
   },
   org_insert = {
     capability = "edit",
-    doc = "Add a heading with its text, and with headings below it, to an Org file and save it.",
+    doc = "Add one or more headings with their text, and with headings below them, to an Org file and save it. "
+      .. "DEPENDS makes them steps of a plan, which only the user starts.",
     schema = schema({
       file = FILE, at = TARGET, place = PLACE,
       text = { type = "string", description = "Org text that starts with a heading, such as * TODO Title :tag:. "
-        .. "The stars are fitted to the place. Planning and properties go on the lines after the heading." },
+        .. "The stars are fitted to the place. Planning and properties go on the lines after the heading. Steps of a plan have a state and "
+        .. "stand beside each other:\n* TODO Build\n:PROPERTIES:\n:ID: step:build\n:END:\n* TODO Ship\n:PROPERTIES:\n"
+        .. ":DEPENDS: step:build user\n:END:\nDEPENDS holds one or more words with spaces between them: step:NAME of a heading in this text "
+        .. "or in steps, the ID of a heading in this file, previous (the nearest earlier heading beside it with a state), or user (asks "
+        .. "the user again). You cannot change DEPENDS later. Only the user sets TOOLS, MODEL, CHECK and BUDGET, and each step needs a "
+        .. "BUDGET, its own or one from above: tell the user which steps have none. A heading with a state that you add right before "
+        .. "a step with previous pauses a running plan." },
+      steps = { type = "object", additionalProperties = { type = "string" }, description = "NAME and address of each existing heading "
+        .. 'that DEPENDS names as step:NAME, such as {"tests": "id:…"}. It gets an ID if it has none.' },
       create = { type = "boolean", description = "Make the file if it does not exist. Default false." },
     }, { "text" }),
   },

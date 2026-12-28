@@ -21,7 +21,7 @@
         (pkgs.texliveSmall.withPackages (ps: [ ps.wrapfig ps.ulem ps.jknapltx ]))
       ];
 
-      suitesWithStraps = [ "agents" "lanes" "paths" "plan" "plan_random" "save" "save_random" "save_sequence" "sessions" "setup" "share" "share_model" "tools" ];
+      suitesWithStraps = [ "agents" "checks" "paths" "plan" "plan_random" "run_blocks" "save" "save_random" "save_sequence" "sessions" "setup" "share" "share_model" "tools" "tutorial_agents" ];
       suitesWithTimes = [ "speed" ];
     in
     {

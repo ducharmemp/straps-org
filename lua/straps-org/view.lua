@@ -96,7 +96,7 @@ function M.strap_at(win, row)
     local ok, _, found = pcall(foldtext, win, row)
     places = ok and found or nil
   end
-  return places and strap.on_screen(win, row, places)
+  return places and strap.on_screen(win, row, places, api.nvim_win_get_width(win) - draw.width(win))
 end
 
 function M.working_rows(win)

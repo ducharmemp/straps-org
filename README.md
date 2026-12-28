@@ -18,7 +18,7 @@ In the window, each heading is a strap with its title in the buckle and its stat
 - **Export:** HTML, Markdown, plain text and calendar files. With pandoc also Word, OpenDocument, EPUB, LaTeX and reStructuredText, and with pdflatex PDF.
 - **Work with agents:** give a heading to an agent. The heading shows what the agent does, what it asks, and the time and tokens it used. You allow or deny its requests there. Properties limit its tools, model and tokens. With straps-exoskeleton, sessions also share notebooks with you: see `:help straps-org-notebooks`.
 
-straps-org makes no network requests of its own. A heading that you give to an agent goes to your session's provider, and so does what an agent reads from your Org files with the `org_*` tools. Every Straps session, not only the agent of a heading, gets tools that read and change the files in `files`. Straps keeps a transcript of each session on your computer. See `:help straps-org-data`.
+straps-org makes no network requests of its own. A heading that you give to an agent goes to your session's provider, and so does what an agent reads from your Org files with the `org_*` tools. Every Straps session, not only the agent of a heading, gets tools that read and change the files in `files` and in the folder `notebooks`. When a notebook is saved, its changes go to the providers of the sessions that get notices, and can start runs. Straps keeps a transcript of each session on your computer. See `:help straps-org-data`.
 
 ## Requirements
 
@@ -77,6 +77,8 @@ Run `:checkhealth straps-org` afterwards. It names what is missing and the next 
 
 ## Quick start
 
+`:Org tutorial` opens a file with exercises to work through in Neovim. Or begin with a file of your own:
+
 1. Make the folder `~/org`. Open `~/org/first.org` and write `* TODO Buy paper`. Leave Insert mode and save with `:w`.
 2. Press `<Leader>o` for a menu of all actions. `<Leader>od` on the heading sets a deadline: type `fri` or `+3d`.
 3. Press `<Leader>oa` and then `a` for the agenda of this week, with the deadline. `g?` there shows its keys, and `q` closes it.
@@ -104,7 +106,7 @@ return [["paper", 4], ["ink", 2]]
 #+end_src
 ```
 
-Press `<Leader>ovv` on the block. A question shows the whole text that bash gets, with the program and the folder, and `y` runs it. The result goes below the block, here as a table. `<Leader>ovk` stops a running block, and `<Leader>ovr` removes a result. Shells, Python, JavaScript, Ruby, Perl, Lua, R, awk, Go, C, C++ and Rust run with the programs on your computer. After `y`, the code can do everything that you can do. No tool for agents runs a block. Sessions and calls of Emacs do not work. See `:help straps-org-run`.
+Press `<Leader>ovv` on the block. A question shows the whole text that bash gets, with the program and the folder, and `y` runs it. The result goes below the block, here as a table. `<Leader>ovk` stops a running block, and `<Leader>ovr` removes a result. Shells, Python, JavaScript, Ruby, Perl, Lua, R, awk, Go, C, C++ and Rust run with the programs on your computer. After `y`, the code can do everything that you can do. No tool for agents runs a block; a plan runs the checks that you accepted. Sessions and calls of Emacs do not work. See `:help straps-org-run`.
 
 ## Limits for agents
 
@@ -129,7 +131,31 @@ The agent of this heading may use tools that read, and `org_update`. It stops af
 :END:
 ```
 
-`<Leader>omp` shows these headings and all texts in one question. After `y`, their agents start one after the other: the second one starts when the first has set its heading to DONE. If a step fails, the plan pauses, and the heading shows the reason and the key that helps. See `:help straps-org-plans`.
+`<Leader>omp` shows these headings and all texts in one question. After `y`, their agents start one after the other: the second one starts when the first has set its heading to DONE. If a step fails, the plan pauses, and the heading shows the reason and the key that helps.
+
+An agent can add steps with `DEPENDS` through `org_insert`. They start only after your `y` to a new question, and each needs a `BUDGET` that you set.
+
+A step can have a check. Write `:CHECK: tests` into the drawer below the heading and a source block with `#+NAME: tests` below a heading of its own:
+
+```org
+#+PROPERTY: BUDGET 200000
+* TODO Fix the parser
+:PROPERTIES:
+:CHECK: tests
+:END:
+Dates such as 31.02. are accepted. Refuse them.
+* TODO Write the release notes
+:PROPERTIES:
+:DEPENDS: previous
+:END:
+* Checks
+#+NAME: tests
+#+begin_src sh :dir ~/code/parser
+make test
+#+end_src
+```
+
+When the agent has set DONE, the plan runs this block, and the next step starts only if it ends with exit code 0. The question shows the whole text of the check first. After your yes, the check runs without another question and with your rights, and `TOOLS` does not limit it. A passed check says only what its command tests: an agent that may edit files can change the tests that the block calls. See `:help straps-org-plans` and `:help straps-org-plan-checks`.
 
 ## Documentation
 

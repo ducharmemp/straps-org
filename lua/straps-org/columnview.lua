@@ -426,17 +426,17 @@ function M.refresh(view, reads_definition)
   if not api.nvim_buf_is_valid(view.file) then return show(view) end
   if not api.nvim_buf_is_loaded(view.file) then fn.bufload(view.file) end
   local entry, old = index.get(view.path), view.entry
-  if not entry then return kit.say("the file is gone") end
+  if not entry then return kit.show("the file is gone") end
   view.tick = api.nvim_buf_get_changedtick(view.file)
   if entry.outline == old.outline and not reads_definition then return show(view) end
   local here, lines = headings_under_cursors(view), {}
   for win in pairs(here) do lines[win] = api.nvim_win_get_cursor(win)[1] end
   local from, top = find_again(old.outline, view.from, entry.outline), find_again(old.outline, view.top, entry.outline)
   if #entry.outline.headings == 0 then
-    kit.say("there is no heading in this file any more")
+    kit.show("there is no heading in this file any more")
     return M.close(view)
   end
-  if view.top and not top then kit.say("the heading of this view is gone, so it shows the whole file") end
+  if view.top and not top then kit.show("the heading of this view is gone, so it shows the whole file") end
   local closed = {}
   for each in pairs(view.closed) do
     local found = find_again(old.outline, old.outline.headings[each], entry.outline)
@@ -447,7 +447,7 @@ function M.refresh(view, reads_definition)
     local name = view.list[view.field].name
     local found, problem = read_definition(view, from)
     if not found then
-      kit.say(problem)
+      kit.show(problem)
       view.list = columns.read(config.options().columns.default)
     end
     view.field = math.min(view.field, #view.list)
@@ -531,6 +531,8 @@ local function leave(view, position)
 end
 
 function M.close(view) leave(view) end
+
+function M.file_of(buf) return views[buf] and views[buf].path or nil end
 
 local function file_context(view)
   if not api.nvim_buf_is_valid(view.file) then kit.stop("the buffer of the file is gone. Press q to open the file again") end

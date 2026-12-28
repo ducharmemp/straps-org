@@ -823,6 +823,66 @@ test("the rail follows a heading typed in insert mode", function()
   child.keys("<Esc>")
 end)
 
+test("nothing is drawn again while nothing happens, whatever is folded", function()
+  child.lua([=[
+    local draw, view = require("straps-org.draw"), require("straps-org.view")
+    local link = "[[https://example.org/some/long/path/page][the page]] "
+    local bodies = { {}, { ":PROPERTIES:", ":ID: x", ":END:" }, { "text" } }
+    _G.usual_refresh, _G.refreshes = draw.refresh, 0
+    draw.refresh = function(...) refreshes = refreshes + 1 return usual_refresh(...) end
+    function _G.fill(width, level)
+      _G.lines, _G.titles = { "* Top" }, {}
+      for index, size in ipairs({ 5, width - 30, width - 14, width - 5, width + 12 }) do
+        for which, body in ipairs(bodies) do
+          for _, start in ipairs({ "", link }) do
+            local tags = (index + which) % 3 == 0 and (" "):rep(math.max(1, 77 - size)) .. ":tag:" or ""
+            local title = ("word "):rep(30):sub(1, size - 1) .. "x"
+            titles[#titles + 1] = #lines + 1
+            lines[#lines + 1] = ("*"):rep(level) .. " TODO " .. start .. title .. tags
+            vim.list_extend(lines, body)
+          end
+        end
+      end
+      vim.cmd("silent! %bwipeout! | only")
+      vim.o.columns = width
+      vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+      view.attach(0)
+    end
+    function _G.fold() for _, line in ipairs(titles) do vim.cmd(("silent! %dfoldclose"):format(line)) end end
+    function _G.without_title()
+      local out = {}
+      for _, line in ipairs(draw.width(0) < draw.NARROW and {} or titles) do
+        local place, cells = vim.fn.screenpos(0, line, 1), {}
+        for column = 1, place.row > 0 and vim.o.columns or 0 do cells[column] = vim.fn.screenstring(place.row, column) end
+        local wanted = lines[line]:find("[[", 1, true) and "the page" or "word"
+        if place.row > 0 and not table.concat(cells):find(wanted, 1, true) then out[#out + 1] = line end
+      end
+      return out
+    end
+  ]=])
+  child.lua("vim.o.lines = 40")
+  local wrong = {}
+  local function look(width, level, state)
+    vim.wait(30)
+    child.lua("refreshes = 0")
+    vim.wait(30)
+    local found = { child.lua("return refreshes"), state == "folded" and child.lua("return without_title()") or {} }
+    if not vim.deep_equal({ 0, {} }, found) then wrong[#wrong + 1] = { width, level, state, found } end
+  end
+  for width = 40, 120, 4 do
+    for level = 1, 3 do
+      child.lua("fill(...)", width, level)
+      look(width, level, "open")
+      child.lua("fold()")
+      look(width, level, "folded")
+      child.lua("vim.cmd('silent! %foldopen!')")
+      look(width, level, "opened")
+    end
+  end
+  child.lua("require('straps-org.draw').refresh = usual_refresh vim.o.lines = 30")
+  T.eq({}, wrong)
+end)
+
 test("another file type leaves no folds behind", function()
   child.open("* TODO One :a:\nx\n** two\ny\n* three")
   type_keys("jj", ":split<CR>", "ggzc", ":lua require([[straps-org.view]]).detach(0)<CR>")

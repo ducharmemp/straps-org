@@ -148,6 +148,9 @@ large download.
 ==============================================================================
 4. FIRST STEPS                                        *straps-org-first-steps*
 
+`:Org tutorial` opens a file with exercises to work through
+(|straps-org-tutorial|). To begin with a file of your own instead:
+
 1. Make the folder `~/org`. Run `:checkhealth straps-org` and follow its
    advice.
 2. Open `~/org/first.org` and write: >
@@ -550,6 +553,22 @@ These open a view from any buffer:
 :Org calendar           Choose a day and show it.
 :Org agents             All agents.
 
+                                                         *straps-org-tutorial*
+:Org tutorial           A file with exercises: Org basics, tables and code,
+                        and agents. The third part needs Straps, and three of
+                        its exercises cost tokens.
+
+The file is your own copy in `stdpath("state") .. "/straps-org/tutorial"`.
+It names the keys that work in your Neovim. If there is a copy already,
+`:Org tutorial` asks whether to continue it or to start again. After you
+start again, `u` brings the earlier text back until you close the file. While
+an agent or a plan of this Neovim works in the copy, it is not replaced.
+From the copy, the agenda, new notes and the headings that `refile` offers are
+those of the copy, also in the agenda, the column view and the note window
+that you open there. `:Org agents` still shows all agents. Other actions work
+as in any Org file: starting a clock ends a clock that runs in another file,
+and `archive` uses your option.
+
 ==============================================================================
 7. KEYS                                                      *straps-org-keys*
 
@@ -561,6 +580,19 @@ its place changed. If the heading is gone, or the value that the answer
 replaces changed, nothing is written, and a message says so. After the file
 was read again, or its line was replaced, the heading is found by its ID, or
 by its path and text. If no heading or several fit, nothing is written.
+
+                                                         *straps-org-messages*
+The answer to a key or a command comes at once, in every mode. If it needs
+more room than the message line has, its start comes at once and ends in "…",
+and the whole text waits like the messages below.
+
+A message that comes by itself, for example from a plan, an agent, a block
+that ended or the clock, waits. It comes when you are in Normal mode, have no
+operator started and have typed nothing for 0.3 seconds. Messages that wait
+keep their order. |:messages| then has the full text. If you replace
+|vim.notify()|, your function gets each message once, at that time. If Neovim
+ends while a message waits, your function still gets it, but it may not be
+readable on the screen.
 
 ------------------------------------------------------------------------------
 Everywhere~
@@ -794,6 +826,12 @@ Source block        `:w` writes it back, `<C-c><C-c>` or `<C-c>'` writes and
                     the last `:w`.
 Calendar            Arrows move by day and week, `<S-Left>` and `<S-Right>` by
                     month, `<S-Up>` and `<S-Down>` by year. Or type a date.
+                    It replaces an old date, which is drawn as chosen. To
+                    change a part of the old date, press End, Home or
+                    Backspace first. Enter keeps the old date, and Escape
+                    closes the calendar without a change. `<C-u>` empties
+                    the line. Enter then removes a deadline or start date,
+                    and writes today for a date in the text.
 Lists to choose     `<Down>`, `<C-n>`, `<C-j>` or `<Tab>` go down. `<Up>`,
                     `<C-p>`, `<C-k>` or `<S-Tab>` go up. `<C-CR>` or `<C-y>`
                     takes the typed text where that is possible.
@@ -820,7 +858,7 @@ The property `VISIBILITY` of a heading is folded, children, content or all.
 ==============================================================================
 9. AGENDA AND SEARCHES                                     *straps-org-agenda*
 
-The agenda shows dates from all files in `files`, and from open Org files.
+The agenda shows dates from all files in `files`.
 `g?` lists its keys (|straps-org-agenda-keys|). A change in the agenda is
 saved in the file of the heading. If that file is open with unsaved changes,
 the change stays in its buffer, and a message says so. `u` in the file takes a
@@ -1357,6 +1395,8 @@ in this buffer, in an Org file that is open, in an open note or in a file of
 - `DEPENDS` and `id:` links inside the pasted text lead to the new IDs. Links
   from other places still lead to the original. If the text holds an ID twice,
   links to this ID stay as they are.
+- If the text holds the source block that a `CHECK` names, the file then has
+  two blocks with this name, and the plan pauses. Delete one of them.
 - If the original has an `AGENT`, the copy loses this property. Everything
   else stays, also clock lines.
 - `u` takes back the paste and the new IDs in one step.
@@ -1583,8 +1623,9 @@ Your login profile runs first. After `y`, the code can do everything that you
 can do. Read the whole text of a block that somebody else or an agent wrote.
 
 No tool for agents runs a block, and straps-org refuses a run while a tool of
-an agent is at work. An agent that may run shell commands or Lua can run the
-same code without straps-org.
+an agent is at work. A plan runs the checks that you accepted in its question
+(|straps-org-plan-checks|). An agent that may run shell commands or Lua can
+run the same code without straps-org.
 
                                                     *straps-org-run-languages*
 Languages~
@@ -1928,11 +1969,13 @@ itself. It is told to read the first heading before it begins.
   <Leader>omp   Show the plan and ask for your yes. It takes the headings that
                 `DEPENDS` connects with this one. If there are none, it takes
                 those below it, and before the first heading the whole file.
-                If none of them has `DEPENDS`, it shows the running plan.
+                If none of them has `DEPENDS`, it shows the running plan. A
+                heading with `CHECK` is a plan of one step.
   <Leader>omx   End the plan. An agent that works goes on with its heading.
 
-The agenda does not have these two keys yet, and it does not show the texts of
-a plan. Press `<Leader>omp` in the Org file.
+The agenda does not have these two keys yet. At a heading with an agent it
+shows the text of the plan, and leaves out the keys that work only in the Org
+file. Press `<Leader>omp` there.
 
                                                           *straps-org-DEPENDS*
 `DEPENDS` holds words with spaces or commas between them:
@@ -1945,9 +1988,26 @@ a plan. Press `<Leader>omp` in the Org file.
 The headings below do not inherit it, and a `#+PROPERTY` line cannot give it.
 Without a running plan, the heading shows "after TITLE" or "after your yes".
 
-Only you change `DEPENDS`. The `org_*` tools refuse each change of it, also at
-a heading that the agent adds. If `TOOLS` allows the kind `edit`, the file
-tools of Straps can change it. A change of a later step pauses the plan.
+An agent can propose steps: `org_insert` and `org_capture` accept `DEPENDS` at
+headings that they add. The headings can wait for each other and for headings
+of the same file. An unknown heading or a circle is refused, and then nothing
+changes. The new steps do not start by themselves, and a plan that runs does
+not take them in. Press `<Leader>omp` on one of them to read the plan and to
+start it.
+
+If a new step is connected with a plan that runs or pauses, the next question
+of `<Leader>omp` for that plan takes it in. An agent cannot write `BUDGET`. If
+a new step has none, its own or one from above, the question does not come:
+the message names the heading and its line, and you add `BUDGET` there. The
+answer of the tool tells the agent which steps have none.
+
+At a heading that exists, only you change `DEPENDS`: the `org_*` tools refuse
+it. But an agent can delete a heading that has none of `TOOLS`, `MODEL`,
+`BUDGET`, `DEPENDS` and `CHECK`, and then add one with the same title and `ID`
+and with `DEPENDS`. The file tools of Straps can change `DEPENDS`
+(|straps-org-agent-limits|). A change of a later step pauses the plan. So does
+a new heading with a state that an agent adds right before a later step with
+`previous`.
 
 Each step needs a state and a `BUDGET`, its own or one from above
 (|straps-org-BUDGET|). It must not have an agent, a repeating date, `COMMENT`
@@ -1964,22 +2024,178 @@ It shows, from top to bottom:
 - each heading with its place in the order. Headings that are done get no
   agent
 - the file, the directory, headings that get a new ID, and headings with
-  `DEPENDS` that are not in this plan
-- for each step the warnings, the model, the tools, the budget, and the whole
-  text that its agent gets
+  `DEPENDS` or `CHECK` that are not in this plan
+- for each step the warnings, the model, the tools, the budget, the check with
+  the whole text that bash gets, and the whole text that its agent gets. If a
+  check is the one of an earlier step, it says "the same as at step 1"
+- the check of the last finished step, if it passed and the next step has not
+  started, because this check can run again
+
+A warning also comes if a line such as `:CHECK: tests` stands where it does
+not count, for example below the text of the heading or at the end of its
+title. A line in a drawer such as `:results:` gives none. `CHECK`, `DEPENDS`,
+`BUDGET`, `TOOLS` and `MODEL` count only in the drawer directly below the
+heading.
 
 As for a single heading, `y` counts when all of the text was on the screen
 (|straps-org-question|). Before each start, the plan compares the later steps
 with what you saw: their text with the headings below, `TOOLS`, `MODEL`,
-`BUDGET`, `DEPENDS`, and their order. One thing may differ: a counter such as
-[1/2] in a heading or a list item, if it shows the number that straps-org
-counts there. The same characters in other text always count as text.
+`BUDGET`, `DEPENDS`, `CHECK` with its block, and their order. One thing may
+differ: a counter such as [1/2] in a heading or a list item, if it shows the
+number that straps-org counts there. The same characters in other text always
+count as text.
 
 A warning says that a step can run commands and a step that `DEPENDS` names
 can use the network, itself or with `exec`. A web page could hold harmful
 text, the first agent could write it below its heading, and the second agent
 could read it and run a harmful command. To avoid this, leave `net` and `exec`
 out of `TOOLS` of the first step, or `exec` out of `TOOLS` of the second.
+
+                                 *straps-org-plan-checks* *straps-org-CHECK*
+Checks~
+
+A passed check says only what its command tests. The plugin compares the block
+that you accepted, and not the files that the block calls: an agent with the
+kind `edit` or `exec` can change a Makefile, a test or a script, and the check
+then runs the changed file.
+
+`CHECK` at a step names a source block of the file. When the agent has set its
+heading to DONE and its run has ended, the plan runs this block, and the next
+step starts only if it ends with exit code 0: >
+    #+PROPERTY: BUDGET 200000
+    #+PROPERTY: header-args :dir ~/code/parser
+    * TODO Fix the parser
+    :PROPERTIES:
+    :CHECK: tests
+    :END:
+    * TODO Write the release notes
+    :PROPERTIES:
+    :DEPENDS: previous
+    :END:
+    * Checks
+    #+NAME: tests
+    #+begin_src sh
+    make test
+    #+end_src
+<
+The question of `<Leader>omp` shows the whole text that bash gets for each
+check. Your login profile runs first. Your yes allows this text at this step,
+each time the step is DONE. It runs without another question, with your
+rights, and `TOOLS` does not limit it. A question of Straps for a tool does
+not come either. The yes ends with the plan. When an agent gets a step, it is
+told which block runs, and that it must not change it. If you accept another
+check while the session of the step is open, that session is not told.
+
+- The block can stand anywhere in the file, and several steps can name it.
+  Give it a heading of its own, as above: `<Leader>ovv` writes a result below
+  the block, and below a step this result would change the text of the step.
+- Without `:dir` it runs in the folder of the Org file. The question warns if
+  the agent works in another folder.
+- One name per step, and `CHECK` is not inherited. A `#+PROPERTY` line cannot
+  give it. The `org_*` tools refuse to change it.
+- A heading with `CHECK` and without `DEPENDS` is a plan of one step, if no
+  heading below it belongs to a plan. Outside a plan `CHECK` does nothing.
+- `<Leader>oma` at the current step of a plan goes on with the plan, and its
+  question shows the check. At any other step with `CHECK` of this plan it
+  refuses, also while the plan pauses. To go on at a finished step, send a
+  message to its session, which `<Leader>omo` opens, or press `<Leader>omp`.
+  `<Leader>omx` ends the plan, and `<Leader>oma` then asks as usual.
+- These stop the question: a name that no block or two blocks have, an empty
+  block, a folder that does not exist, `:file`, `:file-ext`, everything that
+  stops a run (|straps-org-run-headers|), and `:results value` for python, js
+  and perl. Add `:results output` there.
+- A warning comes if this step or an earlier one allows `edit` or `exec`, or
+  has no `TOOLS`.
+
+What counts as passed~
+
+Only exit code 0 counts. A shell gives the exit code of its last command:
+`make lint; make test` ignores a failed `make lint`, and `make test | tail`
+has the exit code of `tail`. Write `make lint && make test`. For a pipe, use a
+`bash` block that begins with `set -o pipefail`.
+
+The block sees the files on disk, and not unsaved text. A program that waits
+for input gets the end of the input at once. The limits of a run count here
+too (|straps-org-run-limits|).
+
+When a check runs~
+
+It waits until the session of the step and its child sessions have ended, and
+until no other block of this file runs. If too many programs of Straps run, it
+waits for a free process. The heading shows "its check waits: CAUSE", then
+"its check runs 12 s, vk stops it". With little room, the cause "the session
+of TITLE is working" becomes "a session works". The cause "go to Normal mode
+first" means that the end of the run is not in the file yet, because you type
+in it. Unsaved text does not hold the check. `<Leader>ovk` in the file stops
+the check, and `<Leader>ovo` shows the output of the last check or block.
+
+A check must not replace the Org file. If the file is in the repository,
+`git stash; make test; git stash pop` puts an older state of the heading into
+it. The plan can then stop the check, and your changes stay in the stash.
+
+- If you send a message to the session before the next step starts, the check
+  runs again when that run has ended. If that run fails, the plan pauses.
+- A new state at the heading, `<Leader>omr`, `<Leader>omx`, a yes to
+  `<Leader>omc` and a yes to `<Leader>omp` stop a running check. Its result
+  does not count. After the yes to `<Leader>omp`, the check starts again if
+  the question says "Yes runs the check".
+- If the block, its name, its folder or `CHECK` changes while the check runs,
+  it goes on to its end, and its result counts.
+- If the check changes a notebook that the session of the step watches, the
+  session gets the change with the next save of the notebook in this Neovim
+  (|straps-org-notices|). If this notice starts a run, the check runs again
+  after it. Notices start or reach a run at most 5 times until you write to
+  the session.
+
+A check that passed leaves a note in the logbook. If it did not pass, the
+heading also goes back to an open state: to `agents.states.failed` if that is
+one in this file, and otherwise to the last open state that the plan saw.
+`<Leader>omc` then tells the agent to correct the cause and to set DONE again.
+It also gives it the exit code and the end of the output, at most 200 lines
+and 10,000 bytes. After a stop, a limit or a signal, it gets only the reason.
+
+What the plan compares~
+
+Before a step starts and before its check runs, the plan compares the check
+with the one that you saw: the name in `CHECK`, the block, its header
+arguments with the inherited ones, the values of `:var`, the blocks of
+`:noweb`, the program, the folder and the time limit. If something differs,
+nothing runs, and undoing the change goes on. If `:var` names a table that the
+step changes, the plan pauses each time.
+
+It does not see changes in the files that the block calls, in your login
+profile, in the environment or on the network. With git, the block can compare
+files itself. Write the commit into it: >
+    git diff --quiet COMMIT -- Makefile tests &&
+      test -z "$(git status --porcelain --ignored -- Makefile tests)" &&
+      make test
+<
+This suits a step that must not change the tests. It fails if one of the named
+files is changed, deleted or new. It misses:
+- files that you did not name, such as a new GNUmakefile that `make` prefers
+- the tested code itself: an `exit 0` in it can end a test early
+- files that the agent marked with `git update-index --assume-unchanged`
+- a misspelled path, for which `git diff` gives no error
+
+DONE without a passed check~
+
+The plan goes past a step with `CHECK` by itself in two cases: the check
+passed, or you set DONE. Otherwise it pauses, and its question says "No passed
+check is known" at the step. Only a yes to such a question goes past it.
+
+- To go on without the check, set the heading to TODO and then to DONE. If you
+  type the words, save after each of them.
+- A DONE that you set while the agent works counts if that run ends well. A
+  state that you type into the text while a tool works counts as set by the
+  agent.
+- A passed check stays valid if you change the name in `CHECK` afterwards.
+- After a failed check, `u` brings DONE back, and `:w` makes it yours. The
+  plan then goes on without the check.
+- After the end of a plan, `<Leader>omx` or a restart, the plugin does not
+  know which checks passed. The logbook still says "The check tests passed".
+  To check a step again, set it to TODO and press `<Leader>omp`.
+  `<Leader>ovv` at the block runs the same command, writes the result into
+  the file, and does not count for the plan.
 
                                                      *straps-org-plan-running*
 While the plan runs~
@@ -1989,6 +2205,8 @@ One step works at a time. A step is finished in two cases:
   ends without an error or a stop.
 - You set the heading to DONE. While its agent works, the plan waits for the
   end of the run. If that run fails, the plan pauses.
+If the step has `CHECK`, its check must pass in the first case
+(|straps-org-plan-checks|).
 
 The next step starts 2 seconds after the last change. Until then it shows
 "next, " and the cause:
@@ -2007,11 +2225,15 @@ The session of a finished step works again if you send it a message. The next
 step then waits for its end, and for the end of its child sessions.
 `<Leader>omc` and `<Leader>oma` at a step refuse as long.
 
-If a cause holds the plan for 10 seconds, one message names it. FOLDER is the
+If a cause holds the plan for 10 seconds, one message names it. Outside Normal
+mode only the heading names it, and the 10 seconds begin again. FOLDER is the
 directory of Neovim or of the window when you said yes. Go back to it with
 |:cd| or |:lcd|.
 
-At the end, a message gives the number of steps, the tokens and the time.
+At the end, a message gives the number of steps, the tokens and the time. If
+the plan had checks, it says how many passed: "2 checks passed", or "1 of 2
+checks passed" if you went past one of them. If the window has little room,
+the message leaves out the time, and then the tokens.
 
                                                        *straps-org-plan-pause*
 When the plan pauses~
@@ -2021,6 +2243,10 @@ The heading that causes the pause shows `◆` with the reason and a key, without
 `<Leader>o`. The later steps show "paused at TITLE", and a message names the
 file. Go to the heading with `◆` first, because the keys act on the heading at
 the cursor.
+
+If the window has little room, the heading shows a shorter form with the key,
+such as "check not run, it changed: mp runs it" or "its check failed: mc". The
+tokens and the budget then stand there only if room is left.
 
 "repair line 14, then press mp" means that `<Leader>omp` would refuse now,
 because something at that line is wrong. The message says what. "save the
@@ -2073,6 +2299,36 @@ changes that are not saved.
         by itself. If an ID is there twice, for example after you copied a
         heading with `copy_ids = false`, the message names both lines. Delete
         the ID at one of them.
+  ◆ its check failed
+        The check did not pass. The text can also be "was stopped", "took
+        longer than 600 s", "printed more than 16 MiB" or "was ended by the
+        signal 9". `<Leader>omc` lets the agent try again. Or set the heading
+        to DONE yourself. If the heading has no agent, `<Leader>omp` starts it
+        again.
+  ◆ its check failed. Repair the file first
+        The state could not be written, for example because the file is read
+        only. Repair what the text names. The plan then writes it by itself.
+  ◆ its check has not run, because REASON
+        The step is DONE, and its check did not run, because one of these is
+        true. The text is "has not run again" if the check ran to an end
+        before, and "was stopped" if it was running:
+          the check changed since your yes
+          it cannot run: WHY
+          the run of the agent used up its budget
+          the run of the agent was stopped
+          the run of the agent failed
+          the plugin set DONE
+          somebody else set DONE
+          you took the heading back
+          no passed check is known
+        `<Leader>omp` shows the check, and runs it after your yes. If `CHECK`
+        is gone, its yes goes on without a check.
+  ◆ the check changed since your yes
+        The check of the next step is not as you saw it. `<Leader>omp` shows
+        it as it is now. If you undo the change, the plan goes on by itself.
+  ◆ no passed check is known
+        A step with `CHECK` was deleted, moved, dropped or set to DONE by
+        somebody else. `<Leader>omp` goes on after your yes.
   ◆ waits for your yes
         The next step has the word user. `<Leader>omp` asks for your yes.
   ◆ any other message
@@ -2094,10 +2350,10 @@ What a plan does not do~
   first one, and its agent goes on.
 - `BUDGET` counts for each step. After it is used up, `<Leader>omc` gives the
   step a new full one, so a step can use more than the sum in the question.
-- It cannot always tell who set DONE. If an agent, for example of another
-  session with the `lua` tool, writes DONE into the open buffer without saving
-  it, and you save the file, the plan takes this DONE for yours. The `org_*`
-  tools do not cause this.
+- It cannot always tell who set DONE. A state that you type into the text
+  while a tool works counts as set by an agent. If an agent leaves a timer
+  that writes DONE into the open buffer after its tool has ended, and you save
+  the file, the plan takes this DONE for yours.
 - It cannot stop shell commands. An agent that may use `exec` can change the
   file, and a command that reaches the socket of Neovim can answer for you.
   Leave `exec` out of `TOOLS` (|straps-org-agent-limits|) to prevent this.
@@ -2147,7 +2403,8 @@ again when you continue the heading.
 `TOOLS`   The kinds of tools that the agent may use, or names of tools. The
           kinds are read, agent_tool, edit, delete, exec, net and spawn. `lua`
           and `define` cannot be allowed here.
-          Tools that are allowed still ask as usual in Straps.
+          Tools that are allowed still ask as usual in Straps. The check
+          of a plan asks nothing (|straps-org-plan-checks|).
                                                        *straps-org-MODEL*
 `MODEL`   A name from `agents.models`. The nearest one counts. A child session
           can use another one.
@@ -2164,10 +2421,14 @@ cannot be read, stops the start, and a message names it.
 With `TOOLS` or `BUDGET`, tools of the kinds lua and define are refused, and
 the tools cannot change session files, with the gaps in |straps-org-limits|.
 
-The `org_*` tools refuse to change the limits, `AGENT` or a running clock. If
-the kind `edit` is allowed, the file tools of Straps can change these lines.
-The present run keeps its limits. Check Tools and Budget in the question
-before you continue the heading or start it again.
+The `org_*` tools refuse to change the limits, `AGENT` or a running clock. The
+file tools of Straps do not refuse it, such as `edit_file`, `write_file`,
+`patch_file`, `bulk_replace` and `undo_edit`. Without `TOOLS`, or if it allows
+the kind `edit` or the name of such a tool, an agent can change `TOOLS`,
+`MODEL`, `BUDGET`, `DEPENDS` and `CHECK` with them, in each Org file, in a
+notebook and in the file of its own heading. The present run keeps its limits.
+Check Tools and Budget in the question before you continue the heading or
+start it again.
 
 These limits are not a sandbox. If `exec` is allowed, a shell command can
 read and change files, use the network and start programs. A command that
@@ -2186,7 +2447,7 @@ setup() registers these tools in Straps, for every session:
   org_patch     Replace ranges of lines.
   org_update    Change state, title, tags, dates, properties, a note,
                 the text or list items of a heading.
-  org_insert    Add a heading.
+  org_insert    Add headings, also the steps of a plan (|straps-org-DEPENDS|).
   org_move      Move a heading, also to another file.
   org_archive   Move a finished heading to the archive.
   org_capture   Write down a finding that links to the session.
@@ -2203,7 +2464,8 @@ everything below it. If the compared part changed, the edit is refused.
 
 An edit is saved at once if the buffer had no unsaved changes. Otherwise it
 stays in the buffer, and the agent is told to ask you to save. In the folder
-`notebooks`, the edit is saved together with your unsaved changes.
+`notebooks`, the edit is saved together with your unsaved changes, except
+after you moved a heading out of the file and did not save it.
 
 These edits do not run the save autocommands of other plugins. `u` takes an
 edit back if the file was open when the agent changed it. An edit of a file
@@ -2217,25 +2479,40 @@ write together. straps-exoskeleton registers these tools, for every session:
 
   org_start        Make a notebook, show it and subscribe the session. A name
                    that is taken gets a number.
-  org_open         Open the notebook with this name, or make it, and
+  org_open         Open the notebook with this name, or make it, show it and
                    subscribe.
   org_list         List the notebooks and the sessions that get notices.
   org_subscribe    Get a notice when the notebook is saved.
   org_unsubscribe  End these notices.
 
-`name` is the name without `.org`, and `dir` a folder inside `notebooks`. The
-tools refuse a folder outside it, and links to files or folders. `org_open`
-refuses a notebook that was deleted while a buffer still holds its text.
-`org_subscribe` refuses a file that is missing or is not UTF-8. `org_list`
-shows files in the folder itself, and none in the folders below it.
+`name` is the name without `.org`. Without it, `org_start` uses the date and
+time. Each byte that is not an ASCII letter, a digit, `_`, `.` or `-` becomes
+`-`. For a file `my plan.org` that you made, `org_open` thus opens or makes
+`my-plan.org`. `dir` is the whole path of a folder inside `notebooks`. The
+tools refuse a folder outside it, and links to files or folders.
+
+If a notebook was deleted and a buffer still holds its text, `org_open`
+refuses it. If that buffer has unsaved changes, `org_open` shows it and does
+not subscribe. `org_subscribe` refuses a file that is missing. It refuses a
+file that is not UTF-8, unless a buffer without unsaved changes shows it.
+`org_list` shows files in the folder itself, and none in the folders below it.
 
                                                           *straps-org-notices*
 When you save a notebook, or an agent changes it with an `org_*` tool, the
 other subscribed sessions get a notice with the changes, and an idle session
-starts a run (|straps-collab-hooks|). To end the notices, ask the agent to
-call `org_unsubscribe`, or delete the buffer of the session. They end too when
-you quit Neovim, and when the notebook is deleted or renamed to a place
-outside `notebooks`.
+starts a run (|straps-collab-hooks|). A session that read your unsaved text
+also gets a notice when you discard this text. If another program changes the
+file, the change comes with the next notice.
+
+No run starts if you stopped the session or if it holds unsent text. Notices
+start or reach a run at most 5 times until you write to the session. Later
+ones are added to the session when it is idle, and start nothing.
+
+To end the notices, ask the agent to call `org_unsubscribe`, or delete the
+buffer of the session. They end too when you quit Neovim, and when Neovim
+gives the notebook a name outside `notebooks` and the old file is gone. If the
+file is deleted, or another program moves it out of `notebooks`, they stop
+until a file has this name again.
 
 The commands |:StrapsCollab| and |:StrapsCollabOpen|, the template and tools
 for goals, and the text about goals for agents belong to straps-exoskeleton
@@ -2403,6 +2680,9 @@ store something:
   text of the heading and what the tools read.
 - What the tools for agents read goes to that provider too. That can be any
   file in `files` and `notebooks`, for every Straps session.
+- When a notebook is saved, its changes go to the providers of the sessions
+  that get notices, without a question. This can start runs, which use tokens
+  (|straps-org-notices|).
 - A source block that you run can do everything that you can do, and use the
   network (|straps-org-run|).
 - A link to the web opens in your browser, and a `mailto:` link in your mail
@@ -2412,8 +2692,9 @@ store something:
 
 Assignments, limits and answers to questions are kept in memory. The paths of
 the files that you trust for a PDF (|straps-org-pdf|) are kept in
-`stdpath("state") .. "/straps-org/trusted.json"`. straps-org keeps everything
-else in your Org files.
+`stdpath("state") .. "/straps-org/trusted.json"`, and the copy of the tutorial
+(|straps-org-tutorial|) is in the folder `tutorial` beside it. straps-org
+keeps everything else in your Org files.
 
 ==============================================================================
 28. HEALTH CHECK                                           *straps-org-health*

@@ -260,6 +260,83 @@ test("a heading with tags in column 77 takes two lines", function()
   T.eq("text", vim.fn.strcharpart(screen()[3], 5))
 end)
 
+test("a new line changes neither the width of the text nor the place of a strap before the next redraw", function()
+  open("* TODO One\ntext")
+  screen()
+  local function seen() return { draw.width(0), view.strap_at(api.nvim_get_current_win(), 0).sign.col } end
+  local before = seen()
+  api.nvim_buf_set_lines(0, -1, -1, false, { "more" })
+  T.eq(before, seen())
+  T.eq(before[1], api.nvim_win_get_width(0) - 5)
+end)
+
+test("nothing is drawn again after a new line in several windows", function()
+  open("* TODO [[http://example.org/path/longer][x]] one two three four five six")
+  local wide, usual, count = api.nvim_get_current_win(), draw.refresh, 0
+  vim.cmd("split | vsplit | vsplit")
+  draw.refresh = function(...)
+    count = count + 1
+    if count > 50 then error("drawn too often", 0) end
+    return usual(...)
+  end
+  local function settle(rounds)
+    count = 0
+    for _ = 1, rounds do
+      vim.cmd("redraw")
+      vim.wait(1)
+    end
+    return count
+  end
+  api.nvim_buf_set_lines(0, -1, -1, false, { "more" })
+  usual(wide)
+  local first, again = settle(4), settle(4)
+  draw.refresh = usual
+  draw.reset(wide)
+  T.eq({ true, 0 }, { first <= 50, again })
+end)
+
+test("the width follows a new statuscolumn", function()
+  open("* TODO One\ntext")
+  screen()
+  for _, column in ipairs({ "", "%l ", "" }) do
+    vim.wo.statuscolumn = column
+    vim.cmd("redraw")
+    local info = vim.fn.getwininfo(api.nvim_get_current_win())[1]
+    draw.refresh(0)
+    local line = screen()[1]
+    T.eq({ column, info.width - info.textoff }, { column, draw.width(0) })
+    T.eq({ column, info.width - 1 }, { column, api.nvim_strwidth(line) })
+    T.eq({ column, info.textoff + 1 }, { column, view.strap_at(api.nvim_get_current_win(), 0).sign.col })
+  end
+end)
+
+test("a title that ends at the edge of the window takes no more rows", function()
+  local link, wrong = "[[https://example.org/abcdefghijklmnop][lnk]] ", {}
+  local words = "ask the printer for 漢字 two hundred "
+  for width = 50, 66, 3 do
+    open("intro\nNEXT", width + 5)
+    for _, form in ipairs({ "* TODO " .. link, "* DOING " .. link, "** TODO " .. link, "* TODO ", "* " }) do
+      for _, last in ipairs({ "x", "é", "字" }) do
+        for less = 0, 25 do
+          local cells = 2 * width + 1 - less - api.nvim_strwidth(form .. last)
+          local text = ""
+          while cells > 0 and api.nvim_strwidth(text) < cells do text = vim.fn.strcharpart(words:rep(5), 0, vim.fn.strchars(text) + 1) end
+          if cells > 0 then
+            local title = text:gsub(" $", "y") .. last
+            api.nvim_buf_set_lines(0, 0, -1, false, { form .. title, "NEXT" })
+            view.refresh(api.nvim_get_current_buf())
+            local lines = vim.tbl_map(function(line) return (vim.fn.strcharpart(line, 5)) end, screen())
+            local all, count = table.concat(lines):gsub("%s", ""):gsub(vim.pesc((title:gsub("%s", ""))), "")
+            local has_blank = vim.list_contains(vim.tbl_map(vim.trim, lines), "")
+            if count ~= 1 or has_blank or not all:find("NEXT$") then wrong[#wrong + 1] = { width, form, last, less, lines } end
+          end
+        end
+      end
+    end
+  end
+  T.eq({}, wrong)
+end)
+
 test("titles of every length are shown whole", function()
   for _, form in ipairs({ "* TODO %s", "* %s", "* DOING [#A] %s", "** TODO %s   :tag:" }) do
     for length = 30, 160 do

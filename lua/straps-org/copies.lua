@@ -1,5 +1,6 @@
 local address = require("straps-org.address")
 local config = require("straps-org.config")
+local messages = require("straps-org.messages")
 local parse = require("straps-org.parse")
 
 local M = {}
@@ -276,7 +277,7 @@ end
 
 function M.tell(count)
   if count == 0 then return end
-  vim.notify(count == 1 and "Org: 1 copy has a new ID" or ("Org: %d copies have new IDs"):format(count), vim.log.levels.INFO)
+  messages.show(count == 1 and "Org: 1 copy has a new ID" or ("Org: %d copies have new IDs"):format(count), vim.log.levels.INFO)
 end
 
 function M.renewed(lines)
@@ -337,7 +338,7 @@ function M.attach(buf)
     callback = function() give_ids(buf, state) end })
   api.nvim_create_autocmd("BufWritePre", { group = group, buffer = buf, callback = function()
     local ok, problem = pcall(give_ids, buf, state)
-    if not ok then vim.notify("Org: the copies have no new IDs: " .. tostring(problem), vim.log.levels.WARN) end
+    if not ok then messages.show("Org: the copies have no new IDs: " .. tostring(problem)) end
   end })
   api.nvim_create_autocmd({ "FileReadPost", "FilterReadPost", "ShellFilterPost" }, { group = group,
     callback = function() if api.nvim_get_current_buf() == buf then leave_out(state) end end })

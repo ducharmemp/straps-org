@@ -629,6 +629,38 @@ end)
 
 local function waits_for(id, cause) N.shows(id, cause == "" and "next" or "next, " .. cause) end
 
+test("the messages of a plan wait, and a refusal comes at once", function(file, done, id)
+  N.open(file, three(id))
+  T.eq({ "answer", 1 }, N.child.kind("no plan is running", function() N.act("agent_plan_end") end))
+  N.play(id("a"), { { hold = true, fail = true } })
+  arm()
+  N.started(id("a"))
+  N.holds()
+  T.eq({ "show", 1 }, N.child.kind("The plan stopped", function() N.lua("let_go()") end))
+  T.eq({ "answer", 1 }, N.child.kind("has ended", function() N.act("agent_plan_end") end))
+  N.open(file, three(id))
+  for _, each in ipairs({ "a", "b" }) do N.play(id(each), done(id(each))) end
+  N.play(id("c"), { done(id("c"))[1], { hold = true } })
+  arm()
+  N.started(id("c"))
+  N.holds()
+  T.eq({ "show", 1 }, N.child.kind("The plan is finished", function()
+    N.lua("let_go()")
+    N.over()
+  end))
+  N.open(file, three(id))
+  N.play(id("a"), { done(id("a"))[1], { hold = true } })
+  N.play(id("b"), { { hold = true } })
+  arm()
+  N.started(id("a"))
+  N.holds()
+  N.lua("plan.PAUSE = 2000 plan.TELL = 60 let_go()")
+  N.wait("return shown_at(...) == 'next'", id("b"))
+  T.eq({ "show", 1 }, N.child.kind("The next step waits", function() N.lua("vim.api.nvim_buf_set_lines(0, 0, 0, false, { '# text' })") end))
+  N.lua("plan.PAUSE = 40 plan.TELL = 60000 vim.cmd('silent write')")
+  N.started(id("b"))
+end)
+
 test("DONE that the user types counts at the save", function(file, done, id)
   N.open(file, three(id))
   N.play(id("a"), { { hold = true } })
@@ -651,9 +683,9 @@ test("DONE that the user types counts at the save", function(file, done, id)
 end)
 
 local WAITS = {
-  { "when you are in Normal mode", keys = { "i", "<C-\\><C-n>" } },
+  { "when you are in Normal mode", keys = { "i", "<C-\\><C-n>" }, is_silent = true },
   { "when you are in Normal mode", keys = { "qa", "q" } },
-  { "when you are in Normal mode", keys = { ":x", "<C-\\><C-n>" } },
+  { "when you are in Normal mode", keys = { ":x", "<C-\\><C-n>" }, is_silent = true },
   { "after the open question", "agents.steps.ask({}, { title = 'x', does = 'y', keys = { { 'y', 'yes' } }, on_answer = function() end })",
     "vim.api.nvim_win_close(asked(), true)" },
   { "when you are in %s/other", "vim.cmd('cd ' .. folder .. '/org')", "vim.cmd('cd ' .. folder .. '/other')" },
@@ -677,13 +709,17 @@ for position, each in ipairs(WAITS) do
     N.wait("return shown_at(...) == 'next'", id("b"))
     if each.keys then N.child.keys(each.keys[1]) else N.lua(each[2]) end
     waits_for(id("b"), each[1]:format(N.folder))
-    N.saw(('The next step waits: "Two" in %s. '):format(vim.fs.basename(file)))
+    local function waits_told()
+      return vim.tbl_filter(function(text) return text:find("The next step waits", 1, true) ~= nil end, N.notices())
+    end
+    if not each.is_silent then N.saw(('The next step waits: "Two" in %s. '):format(vim.fs.basename(file))) end
     N.lua("vim.wait(300)")
-    T.eq({}, vim.tbl_filter(function(text) return text:find("The next step waits", 1, true) ~= nil end, N.notices()))
+    T.eq({}, waits_told())
     T.eq({}, N.lua("local id = ... return vim.tbl_filter(function(one) return one.id == id end, requests)", id("b")))
     local place = N.lua("return { vim.api.nvim_get_current_win(), #vim.api.nvim_list_wins() }")
     if each.keys then N.child.keys(each.keys[2]) else N.lua(each[3]) end
     N.started(id("b"))
+    T.eq({}, vim.tbl_filter(function(text) return text:find("Normal mode", 1, true) ~= nil end, waits_told()))
     if position ~= 4 and not each.moves then T.eq(place, N.lua("return { vim.api.nvim_get_current_win(), #vim.api.nvim_list_wins() }")) end
     N.lua("plan.PAUSE = 40 plan.TELL = 60000")
   end)
@@ -985,6 +1021,103 @@ test("a protected file is named, and yes writes there", function(file, done, id)
   N.started(id("a"))
   assert(N.get(file):match("Two\n:PROPERTIES:\n.-:ID: %x"))
   N.lua("require('straps-org.paths').protected = usual_protected")
+end)
+
+local function text_of(title, words) return ("* TODO %s\n:PROPERTIES:\n:DEPENDS: %s\n:END:\nText of %s."):format(title, words, title) end
+
+test("steps that an agent adds with org_insert do not start, and the next question shows them", function(file, done, id)
+  local path = N.folder .. "/" .. file
+  N.open(file, "#+PROPERTY: BUDGET 1000\n" .. made.text({ { title = "One", id = id("a"), budget = false },
+    { title = "Two", id = id("b"), depends = "previous", budget = false } }), 2)
+  local new = text_of("Three", id("b")):gsub(":DEPENDS", ":ID: step:three\n:DEPENDS", 1) .. "\n" .. text_of("Four", "step:three")
+  N.play(id("a"), { { calls = { { "org_insert", { file = path, text = new } } } }, done(id("a"))[1], {} })
+  N.play(id("b"), done(id("b")))
+  arm()
+  N.over()
+  N.saw("The plan is finished: 2 steps, ")
+  N.lua("vim.wait(250)")
+  T.eq({ [id("a")] = true, [id("b")] = true }, N.lua("local out = {} for _, each in ipairs(requests) do out[each.id or 'none'] = true end return out"))
+  T.eq("DONE DONE TODO TODO", states(file))
+  N.child.at(#vim.fn.readfile(path))
+  N.act("agent_plan")
+  local shown = N.question()
+  for _, words in ipairs({ "Three", "Text of Three.", "Four", "Text of Four." }) do
+    assert(shown and shown:find(words, 1, true), "the question does not show " .. words .. ":\n" .. tostring(shown))
+  end
+  N.key("n")
+end)
+
+test("a heading that an agent adds before `previous` pauses the plan", function(file, done, id)
+  N.open(file, three(id))
+  N.play(id("a"), { { calls = { { "org_insert", { file = N.folder .. "/" .. file, at = "id:" .. id("a"), place = "after", text = "* TODO Between" } } } },
+    done(id("a"))[1], {} })
+  arm()
+  N.wait("local id = ... return (shown_at(id) or ''):find('what DEPENDS names changed since your yes', 1, true) ~= nil", id("b"))
+  N.lua("vim.wait(250)")
+  T.eq(false, N.lua("local id = ... return vim.iter(requests):any(function(each) return each.id == id end)", id("b")))
+end)
+
+local FAR = "* TODO Far\n:PROPERTIES:\n:TOOLS: read\n:BUDGET: 5\n:MODEL: small\n:DEPENDS: previous\n:CHECK: tests\n:END:"
+
+test("the file tools of Straps change these properties in each Org file, and the present run keeps its limits", function(_, _, id)
+  N.lua([=[
+    _G.snaps = {}
+    function _G.snap(path) table.insert(_G.snaps, table.concat(vim.fn.readfile(path), "\n")) end
+    function _G.write_next(path, ctx)
+      snap(path)
+      local text = table.concat(vim.fn.readfile(path), "\n")
+      text = text:gsub(":CHECK: tests", ":CHECK: other", 1):gsub(":DEPENDS: previous", ":DEPENDS: user", 1):gsub(":TOOLS: read edit", ":TOOLS: read edit exec", 1)
+      table.insert(replies[sessions.heading_id(ctx.bufnr)], 1, { calls = { { "write_file", { path = path, content = text .. "\n" } } } })
+    end
+    function _G.find_line(path, line, ctx)
+      snap(path)
+      require("straps.findings").set_locations(ctx.bufnr, { items = { { filename = path, lnum = line, text = "small" } } })
+    end
+  ]=])
+  local function code(name, more) return ("%s(%s)"):format(name, more) end
+  local allowed = { "", ":TOOLS: read edit_file write_file patch_file bulk_replace undo_edit\n", ":TOOLS: read edit\n" }
+  for index, name in ipairs({ "org/tools-other.org", "books/tools-book.org", "org/tools-own.org" }) do
+    local own, path = "org/tools-own.org", N.folder .. "/" .. name
+    local here, quoted = id("t" .. index), ("%q"):format(path)
+    N.clear()
+    N.put(name, FAR)
+    N.open(own, FAR .. "\n" .. ("* TODO Near\n:PROPERTIES:\n:ID: %s\n%s:BUDGET: 100000\n:END:"):format(here, allowed[index]))
+    N.lua("_G.snaps = {}")
+    N.play(here, {
+      { calls = { { "edit_file", { path = path, old_string = ":TOOLS: read\n", new_string = ":TOOLS: exec\n" } } } },
+      { run = code("snap", quoted), calls = { { "patch_file", { path = path, hunks = { { start_line = 4, end_line = 4, new_text = ":BUDGET: 9" } } } } } },
+      { run = code("find_line", quoted .. ", 5, ..."), calls = { { "bulk_replace", { pattern = "small", replacement = "fixture" } } } },
+      { run = code("snap", quoted), calls = { { "undo_edit", { path = path, steps = 1 } } } },
+      { run = code("write_next", quoted .. ", ..."), calls = { { "read_file", { path = path } } } },
+      { run = code("snap", quoted) },
+    })
+    N.to(here)
+    N.act("agent_assign")
+    N.yes()
+    N.idle()
+    local snaps = N.lua("return snaps")
+    local function line(snap, property) return (snaps[snap] or ""):match(":" .. property .. ": ([^\n]*)") end
+    T.eq({ name, "exec", "9", "fixture", "small", "other", "user" }, { name, line(1, "TOOLS"), line(2, "BUDGET"), line(3, "MODEL"), line(4, "MODEL"),
+      line(5, "CHECK"), line(5, "DEPENDS") })
+    if name == own then
+      assert(snaps[5]:find(":TOOLS: read edit exec", 1, true), snaps[5])
+      local ok, reason = unpack(N.lua([[
+        local ok, reason = registry.gate_tool("bash", { command = "true" }, { bufnr = agents.of(...).session })
+        return { ok, tostring(reason) }
+      ]], here))
+      T.eq({ false, true }, { ok, reason:find("the heading allows tools of the kinds", 1, true) ~= nil })
+    end
+  end
+end)
+
+test("a file tool of Straps that changes DEPENDS of a later step pauses the plan", function(file, done, id)
+  N.open(file, three(id, { [3] = "" }))
+  N.play(id("a"), { { calls = { { "edit_file", { path = N.folder .. "/" .. file, old_string = ":DEPENDS: previous", new_string = ":DEPENDS: previous user" } } } },
+    done(id("a"))[1], {} })
+  arm()
+  N.wait("local id = ... return (shown_at(id) or ''):find('changed since your yes', 1, true) ~= nil", id("b"))
+  N.lua("vim.wait(250)")
+  T.eq(false, N.lua("local id = ... return vim.iter(requests):any(function(each) return each.id == id end)", id("b")))
 end)
 
 test("undo_edit of the step's agent takes its DONE back", function(file, done, id)
@@ -2177,6 +2310,165 @@ test("a copy in another file keeps the words of agents.states", function()
   other.act("agent_assign")
   other.yes()
   other.wait("return records.of_id(...) ~= nil and vim.fn.getline(1) == '* RUNNING One'", "ka")
+end)
+
+local shown = begin({ width = 80, height = 24, shows_messages = true })
+
+local function mode_after(keys, wanted)
+  local mode = shown.child.type(keys)
+  for _ = 1, 100 do
+    if mode == wanted then break end
+    mode = shown.child.type("")
+  end
+  return mode
+end
+
+local function answer_prompts()
+  for _ = 1, 8 do if shown.child.type("", 100):find("^r") then shown.child.type("<CR>", 50) end end
+end
+
+T.test("text that is typed while a plan stops stays as it was typed", function()
+  shown.clear()
+  shown.open("org/typed.org", made.text({ { title = "Fix the parser", id = "p1", text = { "The parser" } },
+    { title = "Two", id = "p2", depends = "previous" } }))
+  shown.play("p1", { { hold = true, fail = true } })
+  arm(shown)
+  shown.holds()
+  shown.lua("vim.fn.search('^The parser')")
+  local row = shown.child.cursor()[1]
+  shown.child.type("A")
+  shown.lua("let_go()")
+  shown.wait("return shown_at('p1') ~= nil and shown_at('p1'):find('mc ', 1, true) ~= nil")
+  for char in (" drops dates"):gmatch(".") do T.eq("i", shown.child.type(char == " " and "<Space>" or char)) end
+  T.eq({ "The parser drops dates", { row, 22 }, {} }, { shown.child.lines()[row], shown.child.cursor(), shown.child.notices() })
+  T.eq("r", mode_after("<Esc>", "r"))
+  answer_prompts()
+  shown.saw('The plan stopped: "Fix the parser" in typed.org failed. Go there: ')
+end)
+
+T.test("a stop that is over when Normal mode comes back is not told", function()
+  shown.clear()
+  shown.open("org/over.org", made.text({ { title = "One", id = "o1" }, { title = "Two", id = "o2", depends = "previous" } }))
+  shown.play("o1", { { hold = true, fail = true } })
+  arm(shown)
+  shown.holds()
+  shown.child.type("i")
+  shown.lua("let_go()")
+  shown.wait("return shown_at('o1') ~= nil and shown_at('o1'):find('mc ', 1, true) ~= nil")
+  shown.lua("vim.wait(200) plan.stop()")
+  shown.child.type("<Esc>")
+  shown.saw("The plan in over.org has ended")
+  answer_prompts()
+  T.eq({}, vim.tbl_filter(function(text) return text:find("The plan stopped", 1, true) ~= nil end, shown.notices()))
+end)
+
+T.test("the wait of a step is not told after the step began, and a new cause is told", function()
+  shown.clear()
+  shown.lua("vim.cmd('cd ' .. folder .. '/other')")
+  shown.open("org/w.org", made.text({ { title = "One", id = "w1" }, { title = "Two", id = "w2", depends = "previous" } }) .. "\n" .. ("x\n"):rep(200))
+  shown.play("w2", { { hold = true } })
+  shown.play("w1", { made.done(shown.folder .. "/org/w.org", "w1")[1], { hold = true } })
+  arm(shown)
+  shown.started("w1")
+  shown.holds()
+  shown.lua([=[
+    plan.PAUSE, plan.TELL = 2000, 60
+    _G.asked_for = {}
+    _G.usual_show = require("straps-org.messages").show_if
+    require("straps-org.messages").show_if = function(is_true, text) table.insert(asked_for, { is_true, text }) end
+    let_go()
+  ]=])
+  shown.wait("return shown_at(...) == 'next'", "w2")
+  shown.lua("vim.api.nvim_buf_set_lines(0, 0, 0, false, { '# text' })")
+  shown.wait("return #asked_for == 1")
+  shown.lua("_G.usual_status = index.status index.status = function() return { complete = false, loading = true } end")
+  shown.lua("vim.cmd('silent write')")
+  shown.wait("return #asked_for == 2")
+  T.eq({ false, true, true }, shown.lua("return { asked_for[1][1](), asked_for[2][1](), asked_for[2][2]:find('are being read', 1, true) ~= nil }"))
+  shown.lua("index.status = usual_status")
+  shown.started("w2")
+  T.eq({ false, 2 }, shown.lua("return { asked_for[2][1](), #asked_for }"))
+  shown.lua("require('straps-org.messages').show_if = usual_show plan.PAUSE, plan.TELL = 40, 60000")
+  answer_prompts()
+  shown.child.notices()
+end)
+
+T.test("a stop that comes twice while text is typed is told once", function()
+  shown.clear()
+  shown.open("org/again.org", made.text({ { title = "One", id = "o1" }, { title = "Two", id = "o2", depends = "previous" } }))
+  shown.play("o1", { { hold = true, fail = true } })
+  arm(shown)
+  shown.holds()
+  shown.child.type("i")
+  shown.lua("let_go()")
+  shown.wait("return shown_at('o1') ~= nil and shown_at('o1'):find('mc ', 1, true) ~= nil")
+  shown.lua("vim.wait(200)")
+  local first = shown.lua("return plan.status().shown")
+  shown.type(":ID: o1", ":ID: o1x")
+  shown.lua("plan.look() vim.wait(200)")
+  T.eq(false, vim.deep_equal(first, shown.lua("return plan.status().shown")))
+  shown.type(":ID: o1x", ":ID: o1")
+  shown.lua("plan.look() vim.wait(200)")
+  T.eq(first, shown.lua("return plan.status().shown"))
+  T.eq({}, shown.child.notices())
+  shown.child.type("<Esc>", 500)
+  answer_prompts()
+  T.eq({ 'Org: The plan stopped: "One" in again.org failed. Go there: ,mc tries again, or set it to DONE' }, shown.child.notices())
+end)
+
+T.test("a plan looks again when a change came during its look", function()
+  shown.clear()
+  shown.open("org/during.org", made.text({ { title = "One", id = "o1" }, { title = "Two", id = "o2", depends = "previous" } }))
+  shown.play("o1", { { hold = true, fail = true } })
+  arm(shown)
+  shown.holds()
+  shown.lua("let_go()")
+  shown.wait("return shown_at('o1') ~= nil and shown_at('o1'):find('mc ', 1, true) ~= nil")
+  answer_prompts()
+  shown.lua("vim.wait(300)")
+  T.eq({ 1, 2 }, shown.lua([=[
+    local index, own = require("straps-org.index"), plan.status().path
+    local read, count, counts = index.read, 0, {}
+    local comes_during
+    index.read = function(path, ...)
+      if path == own then
+        count = count + 1
+        if comes_during then
+          comes_during = false
+          plan.look()
+        end
+      end
+      return read(path, ...)
+    end
+    for at, during in ipairs({ false, true }) do
+      count, comes_during = 0, during
+      plan.look()
+      vim.wait(300)
+      counts[at] = count
+    end
+    index.read = read
+    return counts
+  ]=]))
+end)
+
+T.test("a plan goes on after an event came while its message waited for Enter", function()
+  shown.clear()
+  shown.open("org/enter.org", made.text({ { title = "Fix the parser", id = "e1" }, { title = "Two", id = "e2", depends = "previous" } }))
+  shown.play("e1", { { hold = true, fail = true } })
+  arm(shown)
+  shown.holds()
+  shown.lua([=[
+    vim.defer_fn(function() vim.api.nvim_exec_autocmds("User", { pattern = "StrapsOrgIndexed", modeline = false, data = {} }) end, 1500)
+    let_go()
+  ]=])
+  T.eq({ "r", "r" }, { mode_after("", "r"), shown.child.type("", 1800) })
+  answer_prompts()
+  shown.play("e1", made.done(shown.folder .. "/org/enter.org", "e1"))
+  shown.play("e2", { { hold = true } })
+  shown.to("e1")
+  shown.act("agent_continue")
+  shown.yes()
+  shown.started("e2")
 end)
 
 for _, each in ipairs(children) do each.stop() end

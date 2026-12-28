@@ -2,6 +2,7 @@ local address = require("straps-org.address")
 local config = require("straps-org.config")
 local disk = require("straps-org.disk")
 local links = require("straps-org.links")
+local messages = require("straps-org.messages")
 local parse = require("straps-org.parse")
 local paths = require("straps-org.paths")
 
@@ -308,7 +309,7 @@ local function refresh(pause)
   store.problems, store.complete = problems, true
 end
 
-local function report(err) vim.schedule(function() error(err, 0) end) end
+local function report(err) vim.schedule(function() messages.show(tostring(err), vim.log.levels.ERROR) end) end
 
 local start
 

@@ -75,6 +75,12 @@ T.test("an ID that stands twice is named once, however many lines name it", func
   T.eq({ '5 its ID is also at line 1. Delete it at one of them' }, problems(o))
 end)
 
+T.test("a #+PROPERTY line cannot give CHECK", function()
+  for _, line in ipairs({ "#+PROPERTY: CHECK tests", "#+PROPERTY: CHECK+ tests", "#+PROPERTY: check" }) do
+    T.eq({ "0 a #+PROPERTY line cannot give CHECK. Write it at the heading" }, problems(open(text(line, heading("*", "TODO", "a")))))
+  end
+end)
+
 T.test("a #+PROPERTY line cannot give DEPENDS", function()
   for _, line in ipairs({ "#+PROPERTY: DEPENDS previous", "#+PROPERTY: DEPENDS+ previous", "#+PROPERTY: depends" }) do
     T.eq({ "0 a #+PROPERTY line cannot give DEPENDS. Write it at the heading" }, problems(open(text(line, heading("*", "TODO", "a")))))
@@ -92,6 +98,60 @@ T.test("a circle is named, and a heading that is done opens it", function()
   T.eq({ {}, { "a", "b", "c" } }, { problems(o), titles(depends.order(o, o.headings)) })
   local own = open(heading("*", "TODO", "a", "x1", "x1"))
   T.eq({ '4 the headings wait for each other in a circle: "a" after "a"' }, problems(own))
+end)
+
+T.test("the problem of one heading leaves out those of others, and a heading that is done does not open its circle", function()
+  local o = open(text(heading("*", "TODO", "a", "nobody", "x1"), heading("*", "TODO", "b", "x1", "x2"), heading("*", "DONE", "c", "x4", "x3"),
+    heading("*", "TODO", "d", "x3", "x4"), heading("*", "TODO", "e", "twice"), heading("*", nil, "f", nil, "twice"), heading("*", nil, "g", nil, "twice")))
+  local found = {}
+  for _, each in ipairs(o.headings) do found[address.title(each)] = depends.problem_of(o, each) end
+  T.eq({ a = 'no heading in this file has the ID "nobody"',
+    c = 'the headings wait for each other in a circle: "c" after "d" after "c"',
+    d = 'the headings wait for each other in a circle: "d" after "c" after "d"',
+    e = 'more than one heading in this file has the ID "twice"' }, found)
+end)
+
+local function with_ids(new, given, ids_of_file)
+  local lines = vim.split(new, "\n", { plain = true })
+  local out, made = depends.with_ids(lines, config.for_lines(lines), given or {}, ids_of_file or {})
+  return out and table.concat(out, "\n"), made
+end
+
+T.test("step: names in new text become IDs, and every other word stays", function()
+  local new = text(heading("*", "TODO", "a", nil, "step:one"), heading("*", "TODO", "b", { ":DEPENDS: step:one, user", ":DEPENDS+: step:old x9 step:real" }),
+    "#+begin_example", ":DEPENDS: step:nobody", "#+end_example", "step:one")
+  local out, made = with_ids(new, { old = "o-1" }, { ["step:real"] = {} })
+  T.eq({ "one" }, vim.tbl_keys(made))
+  T.eq(36, #made.one)
+  T.eq((new:gsub(":ID: step:one", ":ID: " .. made.one):gsub("DEPENDS: step:one", "DEPENDS: " .. made.one):gsub("step:old", "o-1")), out)
+end)
+
+T.test("a heading inside an example block keeps its step: names", function()
+  local example = text("#+begin_example", heading("*", "TODO", "x", "step:nobody", "step:foo"), "#+end_example")
+  local alone = heading("*", "TODO", "a") .. "\n" .. example
+  T.eq({ alone, {} }, { with_ids(alone) })
+  local both = heading("*", "TODO", "a", nil, "step:foo") .. "\n" .. example .. "\n" .. heading("*", "TODO", "b", "step:foo")
+  local out, made = with_ids(both)
+  T.eq(heading("*", "TODO", "a", nil, made.foo) .. "\n" .. example .. "\n" .. heading("*", "TODO", "b", made.foo), out)
+end)
+
+T.test("step: names that lead nowhere are refused", function()
+  for _, each in ipairs({
+    { heading("*", "TODO", "a", "step:b"), {}, "DEPENDS has step:b, and no heading has this name" },
+    { heading("*", "TODO", "a", "step:"), {}, '"step:" is no name. A name after step: holds only letters, digits, _ and -' },
+    { heading("*", "TODO", "a", "step:b.c"), {}, '"step:b.c" is no name. A name after step: holds only letters, digits, _ and -' },
+    { heading("*", "TODO", "a", nil, "step:b.c"), {}, '"step:b.c" is no name. A name after step: holds only letters, digits, _ and -' },
+    { heading("*", "TODO", "a", nil, "step:real"), {}, "step:real is the ID of an existing heading. Choose another name" },
+    { heading("*", "TODO", "a", "step:real"), { real = "x" }, "step:real is the ID of an existing heading. Choose another name" },
+    { text(heading("*", "TODO", "a", nil, "step:b"), heading("*", "TODO", "c", nil, "step:b")), {}, "step:b names two headings" },
+    { heading("*", "TODO", "a", nil, "step:b"), { b = "x" }, "step:b names two headings" },
+    { heading("*", "TODO", "a", "previous"), { b = "x" }, "steps names b, and no DEPENDS has step:b" },
+    { "* TODO a\ntext\n:PROPERTIES:\n:DEPENDS: step:b\n:END:", { b = "x" },
+      'the line ":DEPENDS: step:b" does not count. ID and DEPENDS go in the drawer directly below the heading' },
+  }) do
+    local out, problem = with_ids(each[1], each[2], { ["step:real"] = {} })
+    T.eq({ each[1], false, each[3] }, { each[1], out or false, problem })
+  end
 end)
 
 local TWO = text(heading("*", nil, "Work"), heading("**", "TODO", "a"), heading("**", "TODO", "b", "previous"), heading("**", "TODO", "alone"),

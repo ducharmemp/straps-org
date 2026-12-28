@@ -14,7 +14,7 @@ local EARLY = "set Straps up before straps-org, then restart Neovim"
 local USED = "straps-org was set up already, so these options have no effect"
 local is_ready, refusal, came_first, has_warned = false, nil, false, false
 
-local function say_once(text) pcall(vim.notify_once, text, vim.log.levels.WARN) end
+local function say_once(text) pcall(require("straps-org.messages").show_once, text) end
 
 local function warn_unguarded()
   if has_warned then return end

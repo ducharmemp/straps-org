@@ -1,5 +1,6 @@
 local disk = require("straps-org.disk")
 local marks = require("straps-org.marks")
+local messages = require("straps-org.messages")
 local parse = require("straps-org.parse")
 local paths = require("straps-org.paths")
 
@@ -463,7 +464,7 @@ local function mark_block(state, first, last)
     end_right_gravity = true })
 end
 
-local function say(message, level) vim.notify("Org: " .. message, level or vim.log.levels.WARN) end
+local function say(message, level) messages.answer("Org: " .. message, level) end
 
 function M.unwritten(origin)
   for buf, state in pairs(open) do
@@ -597,7 +598,8 @@ local function fill(buf, block)
     if filetype:find("^[%w_.-]+$") then vim.bo[buf].filetype = filetype end
   end
   local function map(modes, keys, run, about)
-    for _, key in ipairs(keys) do vim.keymap.set(modes, key, run, { buffer = buf, desc = "Org: " .. about, nowait = true }) end
+    local options = { buffer = buf, desc = "Org: " .. about, nowait = true }
+    for _, key in ipairs(keys) do vim.keymap.set(modes, key, function() require("straps-org.actions").guard(run) end, options) end
   end
   map({ "n", "i" }, { "<C-c><C-c>", "<C-c>'" }, function()
     vim.cmd("stopinsert")

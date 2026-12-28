@@ -527,6 +527,75 @@ T.test("an agent cannot change a protected property", function()
   T.eq(true, reason({ text = { hunks = { { old = "body\n* B\n* A", new = "* Z\nbody\n* B" } } } }):find("* Z", 1, true) ~= nil)
 end)
 
+T.test("an agent cannot add, change, remove or copy CHECK, and the headings below do not inherit it", function()
+  local own = "* A\n:PROPERTIES:\n:CHECK: tests\n:END:\n** B\n* C"
+  for _, each in ipairs({
+    { { { op = "set", at = at("C"), properties = { { name = "CHECK", value = "x" } } } }, "* C\n:PROPERTIES:\n:CHECK: x\n:END:" },
+    { { { op = "set", at = at("A"), properties = { { name = "CHECK", value = "other" } } } }, ":CHECK: other" },
+    { { { op = "set", at = at("A"), properties = { { name = "CHECK", value = false } } } }, "^%* A\n%*%* B" },
+    { { { op = "insert", at = at("C"), place = "last", lines = { "* x", ":PROPERTIES:", ":CHECK: tests", ":END:" } } },
+      "** x\n:PROPERTIES:\n:CHECK: tests" },
+    { { { op = "copy", at = at("A"), to = at("C"), place = "last" } }, "** A\n:PROPERTIES:\n:CHECK: tests" },
+    { { { op = "body", at = { preamble = true }, lines = { "#+PROPERTY: CHECK x" } } }, "#+PROPERTY: CHECK x" },
+    { { text = { hunks = { { old = ":CHECK: tests", new = ":CHECK: other" } } } }, ":CHECK: other" },
+    { { text = { hunks = { { old = ":CHECK: tests\n", new = "" } } } }, ":PROPERTIES:\n:END:" },
+  }) do
+    T.eq({ each[1], "protected" }, { each[1], (run(own, each[1], { agent = true })) })
+    local changed = run(own, each[1])
+    T.eq({ each[1], true }, { each[1], changed:find(each[2], 1, each[2]:sub(1, 1) ~= "^") ~= nil })
+  end
+  T.eq("* A\n:PROPERTIES:\n:CHECK: tests\n:END:\n* B\n* C",
+    (run(own, { { op = "shift", at = at("A", "B"), delta = -1 } }, { agent = true })))
+end)
+
+T.test("an agent can write DEPENDS only at headings that its insert operation makes", function()
+  local own = "* TODO A\n:PROPERTIES:\n:ID: a1\n:DEPENDS: gone\n:END:\n* TODO B"
+  local agent = { agent = true }
+  local function step(title, words, id)
+    return { "* TODO " .. title, ":PROPERTIES:", ":ID: " .. id, ":DEPENDS: " .. words, ":END:" }
+  end
+  local function insert(lines, more, at_heading)
+    return run(own, { { op = "insert", at = at_heading or { preamble = true }, place = "last", lines = lines } }, more or agent)
+  end
+  local two = vim.list_extend(step("C", "a1 user", "c1"), step("D", "c1, previous", "d1"))
+  T.eq(own .. "\n" .. table.concat(two, "\n"), (insert(two)))
+  T.eq(own .. "\n** TODO C\n:PROPERTIES:\n:ID: c1\n:DEPENDS: a1\n:END:", (insert(step("C", "a1", "c1"), nil, at("B"))))
+  T.eq("protected", (insert(two, { agent = true, moves_limits = true })))
+  for _, each in ipairs({
+    { { op = "set", at = at("B"), properties = { { name = "DEPENDS", value = "a1" } } } },
+    { { op = "set", at = at("A"), properties = { { name = "DEPENDS", value = "user" } } } },
+    { { op = "set", at = at("A"), properties = { { name = "DEPENDS", value = false } } } },
+    { { op = "copy", at = at("A"), to = at("B"), place = "last" } },
+    { { op = "delete", at = at("A") } },
+    { text = { hunks = { { old = ":DEPENDS: gone", new = ":DEPENDS: user" } } } },
+    { text = { hunks = { { old = ":DEPENDS: gone\n", new = "" } } } },
+    { text = { hunks = { { old = "* TODO B", new = "* TODO B\n" .. table.concat(step("C", "a1", "c1"), "\n") } } } },
+    { { op = "delete", at = at("A") }, { op = "insert", at = at("B"), place = "after", lines = step("A", "user", "a2") } },
+  }) do T.eq({ each, "protected" }, { each, (run(own, each, agent)) }) end
+  for _, name in ipairs({ "TOOLS", "MODEL", "BUDGET", "CHECK" }) do
+    local lines = step("C", "a1", "c1")
+    table.insert(lines, 5, (":%s: read"):format(name))
+    T.eq({ name, "protected" }, { name, (insert(lines)) })
+    T.eq({ name, "protected" }, { name, (insert(vim.list_extend(step("X", "a1", "x1"), lines))) })
+  end
+end)
+
+T.test("an agent's new DEPENDS must lead to headings of the file and must not close a circle", function()
+  local own = "* TODO A\n:PROPERTIES:\n:ID: a1\n:DEPENDS: later\n:END:\n* TODO B\n:PROPERTIES:\n:DEPENDS: gone\n:END:"
+  local function insert(words, id, more)
+    local lines = { "* TODO C", ":PROPERTIES:", ":ID: " .. id, ":DEPENDS: " .. words, ":END:" }
+    local reason, problem = run(own, { { op = "insert", at = { preamble = true }, place = "last", lines = vim.list_extend(lines, more or {}) } }, { agent = true })
+    return { reason, type(problem) == "table" and problem.message or nil }
+  end
+  T.eq({ "invalid", 'DEPENDS of "C": no heading in this file has the ID "nobody"' }, insert("a1 nobody", "c1"))
+  T.eq({ "invalid", 'DEPENDS of "C": the headings wait for each other in a circle: "C" after "A" after "C"' }, insert("a1", "later"))
+  T.eq({ "invalid", 'DEPENDS of "C": the headings wait for each other in a circle: "C" after "D" after "C"' },
+    insert("d1", "c1", { "* TODO D", ":PROPERTIES:", ":ID: d1", ":DEPENDS: c1", ":END:" }))
+  T.eq({ "invalid", 'DEPENDS of "D": DEPENDS is empty. Write previous, user or the ID of a heading' },
+    insert("a1", "c1", { "* TODO D", ":PROPERTIES:", ":DEPENDS:", ":END:" }))
+  T.eq(true, insert("a1", "c1")[1]:find("\n* TODO C\n", 1, true) ~= nil)
+end)
+
 T.test("an agent cannot change the limits that a heading inherits", function()
   local text = "* P\n:PROPERTIES:\n:TOOLS: read\n:DEPENDS: z\n:END:\n** C\n** D\n:PROPERTIES:\n:TOOLS+: bash\n:END:\n* Q\n:PROPERTIES:\n:MODEL: big\n:END:\n* R\n** S"
   local function reason(request, more) return (run(text, request, more or { agent = true })) end

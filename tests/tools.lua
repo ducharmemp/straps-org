@@ -1623,7 +1623,7 @@ test("protected properties and the plugin's lines are refused", function()
   local out = child.lua([=[
     write("org/work.org", ...)
     local out = {}
-    for _, name in ipairs({ "TOOLS", "MODEL", "BUDGET", "DEPENDS", "AGENT", "AGENT_LAST", "tools" }) do
+    for _, name in ipairs({ "TOOLS", "MODEL", "BUDGET", "DEPENDS", "CHECK", "AGENT", "AGENT_LAST", "tools" }) do
       out[name] = update("org/work.org", 4, { properties = { [name] = "exec" } })
     end
     for _, name in ipairs(require("straps-org.config").options().usage_properties) do out[name] = update("org/work.org", 4, { properties = { [name] = "1" } }) end
@@ -1634,7 +1634,7 @@ test("protected properties and the plugin's lines are refused", function()
     local dropped = use("org_insert", { file = "work.org", text = "* A\n:PROPERTIES:\n:AGENT: s\n:END:" })
     return { out, same, dropped, content("org/work.org"), require("straps-org.config").options().usage_properties }
   ]=], WORK)
-  for _, name in ipairs(vim.list_extend({ "TOOLS", "MODEL", "BUDGET", "DEPENDS", "AGENT", "AGENT_LAST", "tools", "edit", "patch", "insert" }, out[5])) do
+  for _, name in ipairs(vim.list_extend({ "TOOLS", "MODEL", "BUDGET", "DEPENDS", "CHECK", "AGENT", "AGENT_LAST", "tools", "edit", "patch", "insert" }, out[5])) do
     T.eq({ name, true }, { name, out[1][name].failed })
   end
   has(out[1].TOOLS.text, "Only the user changes this. Leave it out of the change, or ask the user to do it.")
@@ -1644,6 +1644,142 @@ test("protected properties and the plugin's lines are refused", function()
   T.eq(false, out[3].failed)
   has(out[3].text, "Warning: these properties were left out, because only the plugin writes them: AGENT.")
   lacks(out[4], ":AGENT:")
+end)
+
+local STEPS = "* TODO Old\n:PROPERTIES:\n:ID: old-1\n:END:\n* TODO Bare\nText.\n* TODO Tied\n:PROPERTIES:\n:DEPENDS: old-1\n:END:"
+
+test("org_insert adds steps that DEPENDS connects with each other and with existing headings", function()
+  local out = child.lua([=[
+    write("org/steps.org", ...)
+    local bare = where("org/steps.org", 5)
+    local result = use("org_insert", { file = "steps.org", steps = { bare = bare, old = "id:old-1", again = bare }, text = "* TODO Write\n:PROPERTIES:\n:ID: step:write\n"
+      .. ":DEPENDS: step:bare step:old\n:END:\n* TODO Test\n:PROPERTIES:\n:DEPENDS: step:write, user step:again\n:END:\n* TODO Ship\n:PROPERTIES:\n:DEPENDS: previous\n:END:" })
+    local answer, text = result, content("org/steps.org")
+    local capture = use("org_capture", { file = "steps.org", title = "Found", text = "* TODO Next\n:PROPERTIES:\n:DEPENDS: old-1\n:END:" })
+    local path = folder .. "/org/steps.org"
+    local outline = require("straps-org.index").fresh(path).outline
+    return { answer, text, capture, #require("straps-org.depends").problems(outline) }
+  ]=], STEPS)
+  T.eq({ false, false, 0 }, { out[1].failed, out[3].failed, out[4] })
+  local bare, write = out[2]:match("%* TODO Bare\n:PROPERTIES:\n:ID: (%S+)\n:END:\nText%."), out[2]:match("%* TODO Write\n:PROPERTIES:\n:ID: (%S+)\n")
+  T.eq({ 36, 36 }, { #bare, #write })
+  has(out[2], (":DEPENDS: %s old-1\n:END:\n* TODO Test\n:PROPERTIES:\n:DEPENDS: %s, user %s\n:END:\n* TODO Ship\n:PROPERTIES:\n:DEPENDS: previous\n:END:")
+    :format(bare, write, bare))
+  has(out[1].text, "step:write has the ID " .. write)
+  has(out[1].text, "step:again has the ID " .. bare)
+  lacks(out[1].text, "step:old")
+  has(out[1].text, "The headings with DEPENDS do not start by themselves. The user reads the plan and starts it.")
+end)
+
+test("org_insert and org_capture leave step: names inside an example block as they are", function()
+  local out = child.lua([=[
+    write("org/steps.org", ...)
+    local example = "#+begin_example\n* TODO X\n:PROPERTIES:\n:ID: step:foo\n:DEPENDS: step:bar\n:END:\n#+end_example"
+    local out = { use("org_insert", { file = "steps.org", text = "* TODO A\n" .. example }) }
+    out[2] = content("org/steps.org")
+    write("org/steps.org", ...)
+    out[3] = use("org_capture", { file = "steps.org", title = "A", text = example })
+    out[4] = content("org/steps.org")
+    return out
+  ]=], STEPS)
+  for _, index in ipairs({ 1, 3 }) do
+    T.eq({ index, false }, { index, out[index].failed })
+    has(out[index + 1], "#+begin_example\n,* TODO X\n:PROPERTIES:\n:ID: step:foo\n:DEPENDS: step:bar\n:END:\n#+end_example")
+    has(out[index].text, "1 lines inside a block got a comma in front")
+    lacks(out[index].text, "has the ID")
+    lacks(out[index].text, "DEPENDS")
+  end
+end)
+
+test("org_capture connects headings of its text with step: names, and its hints leave out the field steps", function()
+  local out = child.lua([=[
+    write("org/steps.org", ...)
+    local first, second = "* TODO N\n:PROPERTIES:\n:ID: step:n\n:END:\n", "* TODO M\n:PROPERTIES:\n:DEPENDS: step:%s\n:END:"
+    local out = { use("org_capture", { file = "steps.org", title = "Found", text = first .. second:format("n") }) }
+    out[2] = content("org/steps.org")
+    out[3] = use("org_capture", { file = "steps.org", title = "Found", text = first .. second:format("o") })
+    out[4] = use("org_capture", { file = "steps.org", title = "Found", text = "* TODO M\n:PROPERTIES:\n:DEPENDS: nobody\n:END:" })
+    out[5] = out[2] == content("org/steps.org")
+    return out
+  ]=], STEPS)
+  T.eq({ false, true, true, true }, { out[1].failed, out[3].failed, out[4].failed, out[5] })
+  local id = out[2]:match("%*%* TODO N\n:PROPERTIES:\n:ID: (%S+)\n")
+  T.eq(36, #id)
+  has(out[2], "** TODO M\n:PROPERTIES:\n:DEPENDS: " .. id .. "\n:END:")
+  has(out[3].text, "DEPENDS has step:o, and no heading has this name")
+  for _, index in ipairs({ 3, 4 }) do
+    has(out[index].text, "DEPENDS names headings of the same file")
+    lacks(out[index].text, "in steps")
+  end
+end)
+
+test("the answer names new steps without BUDGET, and DEPENDS in a wrong place", function()
+  local out = child.lua([=[
+    local text = "* TODO Write\n:PROPERTIES:\n:ID: step:write\n:END:\n* TODO Ship\n:PROPERTIES:\n:DEPENDS: step:write\n:END:\n* Loose"
+    local misplaced = "* TODO Late\nText.\n:DEPENDS: previous"
+    write("org/steps.org", ...)
+    local out = { use("org_insert", { file = "steps.org", text = text }), use("org_insert", { file = "steps.org", text = misplaced }) }
+    write("org/steps.org", "#+PROPERTY: BUDGET 9\n" .. ...)
+    out[3] = use("org_insert", { file = "steps.org", text = text })
+    write("org/steps.org", "* Top\n:PROPERTIES:\n:BUDGET: 9\n:END:")
+    out[4] = use("org_insert", { file = "steps.org", at = "/Top", text = text })
+    return out
+  ]=], STEPS)
+  for index = 1, 4 do T.eq({ index, false }, { index, out[index].failed }) end
+  has(out[1].text, 'Warning: the user cannot start a plan with these steps, because they have no BUDGET: "Write", "Ship". Tell the user')
+  has(out[2].text, 'Warning: the line ":DEPENDS: previous" does not count')
+  for index = 2, 4 do lacks(out[index].text, "BUDGET") end
+end)
+
+test("org_insert with steps leaves an open file with unsaved text unsaved, with the steps and the new ID in its buffer", function()
+  local out = child.lua([=[
+    write("org/steps.org", ...)
+    local path = folder .. "/org/steps.org"
+    vim.cmd("silent edit! " .. path)
+    local buf = vim.api.nvim_get_current_buf()
+    vim.api.nvim_buf_set_lines(buf, -1, -1, false, { "Typed." })
+    local result = use("org_insert", { file = "steps.org", steps = { bare = "/Bare" }, text = "* TODO A\n:PROPERTIES:\n:DEPENDS: step:bare\n:END:" })
+    local out = { result, table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n"), vim.bo[buf].modified, content("org/steps.org") == (...) }
+    vim.cmd("silent bwipeout! " .. buf)
+    return out
+  ]=], STEPS)
+  T.eq({ false, true, true }, { out[1].failed, out[3], out[4] })
+  local id = out[2]:match("%* TODO Bare\n:PROPERTIES:\n:ID: (%S+)\n:END:\nText%.")
+  T.eq(36, #id)
+  has(out[2], "Typed.\n* TODO A\n:PROPERTIES:\n:DEPENDS: " .. id .. "\n:END:")
+  has(out[1].text, "which is not saved.")
+end)
+
+test("org_insert refuses wrong targets and circles of DEPENDS, and the other tools refuse DEPENDS, and nothing changes", function()
+  local out = child.lua([=[
+    write("org/steps.org", ...)
+    write("org/elsewhere.org", "* TODO Far\n:PROPERTIES:\n:ID: far-1\n:END:")
+    local before = content("org/steps.org")
+    local function insert(first, second, steps, more)
+      local text = "* TODO A\n:PROPERTIES:\n:ID: step:a\n:DEPENDS: " .. first .. "\n" .. (more or "") .. ":END:\n* TODO B\n:PROPERTIES:\n:ID: step:b\n:DEPENDS: " .. second .. "\n:END:"
+      return use("org_insert", { file = "steps.org", text = text, steps = steps })
+    end
+    local out = { insert("step:b", "step:a"), insert("old-1", "step:c"), insert("old-1", "nobody"), insert("old-1", "far-1"),
+      insert("old-1", "step:far", { far = "id:far-1" }), insert("old-1", "step:top", { top = "top" }), insert("old-1", "step:a", { old = "id:old-1" }),
+      insert("old-1", "step:a", nil, ":TOOLS: exec\n"), insert("old-1", "step:a", nil, ":BUDGET: 9\n"), insert("old-1", "step:a", { ["step:x"] = "id:old-1" }),
+      update("org/steps.org", 1, { properties = { DEPENDS = "user" } }), update("org/steps.org", 7, { properties = { DEPENDS = "" } }),
+      use("org_edit", { file = "steps.org", old_string = ":DEPENDS: old-1", new_string = ":DEPENDS: user" }),
+      use("org_patch", { file = "steps.org", hunks = { { start_line = 9, end_line = 9, expected_old_text = ":DEPENDS: old-1", new_text = ":DEPENDS: user" } } }),
+      use("org_insert", { file = folder .. "/org/refused.org", create = true, text = "* TODO A\n:PROPERTIES:\n:DEPENDS: step:x\n:END:", steps = { x = "/A" } }) }
+    return { out, before == content("org/steps.org"), vim.uv.fs_stat(folder .. "/org/refused.org") == nil }
+  ]=], STEPS)
+  T.eq({ true, true }, { out[2], out[3] })
+  for index, wanted in ipairs({ 'in a circle: "A" after "B" after "A"', "DEPENDS has step:c, and no heading has this name", 'no heading in this file has the ID "nobody"',
+    'no heading in this file has the ID "far-1"', "steps names only headings of the file that gets the text.", "steps gives no heading for top.",
+    "steps names old, and no DEPENDS has step:old", "an agent cannot change TOOLS", "an agent cannot change BUDGET", "A name in steps holds only",
+    "You can write DEPENDS only with org_insert", "You can write DEPENDS only with org_insert", "You can write DEPENDS only with org_insert",
+    "You can write DEPENDS only with org_insert", "The file is new, so it has no heading for steps." }) do
+    T.eq({ index, true }, { index, out[1][index].failed })
+    has(out[1][index].text, wanted)
+  end
+  has(out[1][4].text, "DEPENDS names headings of the same file")
+  has(out[1][4].text, "give NAME and its address in steps")
+  lacks(out[1][5].text, "call again with this file")
 end)
 
 test("a refusal because of limits or an assigned agent says what to do next", function()
@@ -1662,7 +1798,7 @@ test("a refusal because of limits or an assigned agent says what to do next", fu
     return out
   ]=])
   T.eq({ true, true, true, true, true }, { out[1].failed, out[2].failed, out[3].failed, out[4].failed, out[5] })
-  has(out[1].text, "Leave the heading where it is, or choose a place whose TOOLS, MODEL, BUDGET and DEPENDS are not wider.")
+  has(out[1].text, "Leave the heading where it is, or choose a place whose TOOLS, MODEL, BUDGET, DEPENDS and CHECK are not wider.")
   has(out[2].text, "ask the user to archive it.")
   has(out[3].text, "Ask the user to release it before you remove it.")
   has(out[4].text, "Not done: the ID \"busy-1\" is in ")

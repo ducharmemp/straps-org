@@ -49,7 +49,9 @@ test("text that the terminal pastes gets new IDs, also in pieces", function()
     vim.rpcrequest(child.channel, "nvim_paste", A .. "\n", true, -1)
     child.settle()
     T.eq({ mode, 1 }, { mode, #vim.tbl_filter(function(id) return id == "a" end, ids()) })
-    T.eq({ mode, { ONE } }, { mode, child.notices() })
+    T.eq({ mode, mode == "Go" and {} or { ONE } }, { mode, child.notices() })
+    child.keys("<Esc>")
+    T.eq({ mode, mode == "Go" and { ONE } or {} }, { mode, child.notices() })
   end
   begin()
   child.keys("Go<Esc>")
@@ -563,4 +565,12 @@ test("typing and text without an ID look for nothing, and many IDs take less tha
   end
   if vim.env.SHOW then print(("%.1f ms"):format(took)) end
   T.eq({ true, took }, { took < 100, took })
+end)
+
+test("the message about new IDs waits", function()
+  begin()
+  T.eq({ "show", 1 }, child.kind("1 copy has a new ID", function()
+    child.lua("vim.fn.setreg('a', ..., 'l')", A)
+    child.keys('G"ap')
+  end))
 end)

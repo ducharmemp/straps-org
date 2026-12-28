@@ -7,6 +7,7 @@ local edit = require("straps-org.edit")
 local grid = require("straps-org.grid")
 local index = require("straps-org.index")
 local marks = require("straps-org.marks")
+local messages = require("straps-org.messages")
 local parse = require("straps-org.parse")
 local paths = require("straps-org.paths")
 local structure = require("straps-org.structure")
@@ -23,7 +24,8 @@ local function define(name, keys, about, run, counted)
   M.list[#M.list + 1], M.by_name[name] = action, action
 end
 
-local function say(message, level) vim.notify("Org: " .. message, level or vim.log.levels.WARN) end
+local function say(message, level) messages.answer("Org: " .. message, level) end
+local function show(message, level) messages.show("Org: " .. message, level) end
 
 local Stop = {}
 local function stop(message) error(setmetatable({ message = message }, Stop), 0) end
@@ -893,7 +895,7 @@ function M.edit_cell(ctx, start, clear)
   end
 
   show(ctx, clear)
-  local function map(key, run) vim.keymap.set({ "i", "n" }, key, run, { buffer = pad }) end
+  local function map(key, run) vim.keymap.set({ "i", "n" }, key, function() M.guard(run) end, { buffer = pad }) end
   map("<Esc>", finish)
   map("<CR>", finish)
   map("<Tab>", function() step(1) end)
@@ -902,13 +904,13 @@ function M.edit_cell(ctx, start, clear)
   api.nvim_create_autocmd({ "TextChangedI", "TextChanged" }, { buffer = pad, callback = fit })
   api.nvim_create_autocmd("ModeChanged", { pattern = "i*:n", callback = function()
     if not open then return true end
-    if api.nvim_get_current_buf() == pad then finish() end
+    if api.nvim_get_current_buf() == pad then M.guard(finish) end
   end })
   api.nvim_create_autocmd({ "WinLeave", "BufLeave" }, { buffer = pad, callback = function()
     if not open then return end
     open = false
     local text = typed()
-    vim.schedule(function() close(text, true) end)
+    vim.schedule(function() M.guard(close, text, true) end)
   end })
   if start then vim.cmd("startinsert") else vim.cmd("startinsert!") end
 end
@@ -1038,7 +1040,7 @@ end
 
 M.toggle_box = toggle_box
 
-local kit = { define = define, keep_details = keep_details, say = say, stop = stop, ask = ask, hold = hold,
+local kit = { define = define, keep_details = keep_details, say = say, show = show, stop = stop, ask = ask, hold = hold,
   at = at, go = go, context = context, need_heading = need_heading, request = request,
   need_modifiable = M.need_modifiable }
 

@@ -1,7 +1,7 @@
 if vim.g.straps_org_disabled then return end
 vim.api.nvim_create_user_command("Org", function(command)
   local actions = require("straps-org.actions")
-  local function refuse(message) vim.notify("Org: " .. message, vim.log.levels.WARN) end
+  local function refuse(message) require("straps-org.messages").answer("Org: " .. message) end
   local agenda = require("straps-org.agenda")
   local found = agenda.commands[command.fargs[1] or vim.bo.filetype ~= "org" and "menu"]
   if found then return found(command.args:match("^%S+%s+(.*%S)")) end
@@ -22,7 +22,7 @@ end, {
     if line:find("^%S*Org%s+agenda%s") then return require("straps-org.agenda").complete(lead) end
     if line:find("^%S*Org%s+%S+%s") then return {} end
     local names = vim.tbl_map(function(action) return action.name end, require("straps-org.actions").list)
-    vim.list_extend(names, { "table", "tasks", "match", "search" })
+    vim.list_extend(names, { "table", "tasks", "match", "search", "tutorial" })
     table.sort(names)
     return vim.tbl_filter(function(name) return vim.startswith(name, lead) end, names)
   end,

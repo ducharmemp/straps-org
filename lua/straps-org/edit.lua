@@ -1,6 +1,7 @@
 local batch = require("straps-org.batch")
 local config = require("straps-org.config")
 local disk = require("straps-org.disk")
+local messages = require("straps-org.messages")
 local parse = require("straps-org.parse")
 local paths = require("straps-org.paths")
 local records = require("straps-org.records")
@@ -36,7 +37,9 @@ local function find_buffer(resolved)
   return best
 end
 
-local function text_is_locked() return not pcall(api.nvim_set_current_win, api.nvim_get_current_win()) end
+local function text_is_locked() return vim.fn.getcmdwintype() ~= "" or not pcall(api.nvim_set_current_win, api.nvim_get_current_win()) end
+
+M.text_is_locked = text_is_locked
 
 local function in_use(resolved)
   local mode = api.nvim_get_mode().mode
@@ -398,7 +401,7 @@ local function run(job)
   return result
 end
 
-local function report(err) vim.schedule(function() error(err, 0) end) end
+local function report(err) vim.schedule(function() messages.show(tostring(err), vim.log.levels.ERROR) end) end
 
 local EVENTS = { state = "StrapsOrgState", level = "StrapsOrgLevel", note = "StrapsOrgNote", clock = "StrapsOrgClock" }
 

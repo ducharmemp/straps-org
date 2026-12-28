@@ -1,4 +1,5 @@
 local disk = require("straps-org.disk")
+local messages = require("straps-org.messages")
 local undo = require("straps-org.undo")
 
 local M = {}
@@ -313,7 +314,7 @@ local function user_saved(buf)
     end
     if #names == 0 then return end
     local others = #names > 1 and (" and %d more"):format(#names - 1) or ""
-    vim.notify(("Text was moved to %s%s. Check that it is saved there"):format(names[1], others), vim.log.levels.WARN)
+    messages.show(("Text was moved to %s%s. Check that it is saved there"):format(names[1], others))
   end)
 end
 

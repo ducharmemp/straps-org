@@ -2,6 +2,7 @@ local address = require("straps-org.address")
 local cinch = require("straps-org.cinch")
 local org_links = require("straps-org.links")
 local parse = require("straps-org.parse")
+local structure = require("straps-org.structure")
 
 local M = {}
 
@@ -103,6 +104,110 @@ local function circles(links)
   return out
 end
 
+local function circle_text(circle)
+  local titles = vim.tbl_map(function(heading) return ('"%s"'):format(address.title(heading)) end, circle)
+  titles[#titles + 1] = titles[1]
+  return "the headings wait for each other in a circle: " .. table.concat(titles, " after ")
+end
+
+local function circle_from(links, start)
+  local seen, path = {}, { start }
+  local function visit(heading)
+    for _, other in ipairs((links.by_heading[heading] or { names = {} }).names) do
+      if other == start then return true end
+      if not seen[other] then
+        seen[other], path[#path + 1] = true, other
+        if visit(other) then return true end
+        path[#path] = nil
+      end
+    end
+  end
+  return visit(start) and path or nil
+end
+
+function M.problem_of(outline, heading)
+  local link = M.link(outline, heading)
+  if not link then return nil end
+  if link.wrong[1] then return link.wrong[1].text end
+  if link.twice[1] then return ('more than one heading in this file has the ID "%s"'):format(link.twice[1]) end
+  local circle = circle_from(M.read(outline), heading)
+  return circle and circle_text(circle)
+end
+
+local function named_rows(outline)
+  local out, is_read = { ID = {}, DEPENDS = {} }, {}
+  for _, heading in ipairs(outline.headings) do
+    for _, property in ipairs(parse.properties(outline, heading).properties) do
+      local name = property.name:upper()
+      local rows = out[name == "DEPENDS+" and "DEPENDS" or name]
+      if rows then rows[#rows + 1] = property end
+      is_read[property.row + 1] = true
+    end
+  end
+  return out, is_read
+end
+
+local function misplaced_name(lines, is_read)
+  local is_literal = structure.literal_rows(lines)
+  for number, line in ipairs(lines) do
+    local name = line:upper():match("^%s*:(%u+)%+?:%s")
+    local has_name = (name == "ID" or name == "DEPENDS") and line:find("%f[%w]step:[%w_-]")
+    if has_name and not is_literal[number] and not is_read[number] then
+      return ('the line "%s" does not count. ID and DEPENDS go in the drawer directly below the heading'):format(vim.trim(line))
+    end
+  end
+end
+
+local function name_problem(word, name)
+  if name:find("^[%w_-]+$") then return nil end
+  return ('"%s" is no name. A name after step: holds only letters, digits, _ and -'):format(word)
+end
+
+function M.with_ids(lines, settings, given, ids_of_file)
+  local rows, is_read = named_rows(parse.outline((structure.escape_literals(lines)), settings))
+  local problem = misplaced_name(lines, is_read)
+  if problem then return nil, problem end
+  local function is_taken(name)
+    return ids_of_file["step:" .. name] and ("step:%s is the ID of an existing heading. Choose another name"):format(name) or nil
+  end
+  local out, made, is_used = vim.list_slice(lines), {}, {}
+  local function replace(property, value)
+    local line = lines[property.row + 1]
+    out[property.row + 1] = line:sub(1, property.first) .. value .. line:sub(property.last + 1)
+  end
+  for name in vim.spairs(given) do
+    problem = is_taken(name)
+    if problem then return nil, problem end
+  end
+  for _, property in ipairs(rows.ID) do
+    local name = property.value:match("^step:(.*)$")
+    problem = name and (name_problem(property.value, name) or is_taken(name))
+    if problem then return nil, problem end
+    if name and (made[name] or given[name]) then return nil, ("step:%s names two headings"):format(name) end
+    if name then
+      made[name] = address.new_id()
+      replace(property, made[name])
+    end
+  end
+  for _, property in ipairs(rows.DEPENDS) do
+    replace(property, (property.value:gsub("[^%s,]+", function(word)
+      local name = word:match("^step:(.*)$")
+      if not name then return word end
+      is_used[name] = true
+      local id = made[name] or given[name]
+      if not id and not ids_of_file[word] then
+        problem = problem or name_problem(word, name) or ("DEPENDS has %s, and no heading has this name"):format(word)
+      end
+      return id or word
+    end)))
+  end
+  if problem then return nil, problem end
+  for _, name in ipairs(vim.fn.sort(vim.tbl_keys(given))) do
+    if not is_used[name] then return nil, ("steps names %s, and no DEPENDS has step:%s"):format(name, name) end
+  end
+  return out, made
+end
+
 function M.twice(outline, id)
   local found = address.ids(outline)[id] or {}
   if #found < 2 then return nil end
@@ -114,8 +219,10 @@ end
 function M.problems(outline, is_known)
   local links, out, seen = M.read(outline), {}, {}
   local settings = outline.settings
-  if settings.properties.DEPENDS or settings.empty_properties.DEPENDS then
-    out[#out + 1] = { line = 0, text = "a #+PROPERTY line cannot give DEPENDS. Write it at the heading" }
+  for _, name in ipairs({ "DEPENDS", "CHECK" }) do
+    if settings.properties[name] or settings.empty_properties[name] then
+      out[#out + 1] = { line = 0, text = ("a #+PROPERTY line cannot give %s. Write it at the heading"):format(name) }
+    end
   end
   for _, link in ipairs(links.list) do
     for _, id in ipairs(link.heading.done and {} or link.twice) do
@@ -128,10 +235,7 @@ function M.problems(outline, is_known)
     end
   end
   for _, circle in ipairs(circles(links)) do
-    local titles = vim.tbl_map(function(heading) return ('"%s"'):format(address.title(heading)) end, circle)
-    titles[#titles + 1] = titles[1]
-    out[#out + 1] = { heading = circle[1], line = links.by_heading[circle[1]].line,
-      text = "the headings wait for each other in a circle: " .. table.concat(titles, " after ") }
+    out[#out + 1] = { heading = circle[1], line = links.by_heading[circle[1]].line, text = circle_text(circle) }
   end
   table.sort(out, function(a, b) return a.line < b.line end)
   return out
@@ -172,6 +276,7 @@ function M.set(outline, heading)
     end, outline.headings)
     taken = connected(links, below)
   end
+  if not next(taken) and heading and parse.property(parse.properties(outline, heading), "CHECK") then taken[heading] = true end
   return vim.tbl_filter(function(each) return taken[each] == true end, outline.headings)
 end
 

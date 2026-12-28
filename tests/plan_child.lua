@@ -3,8 +3,8 @@ if not vim.uv.fs_stat(straps .. "/lua/straps/init.lua") then error("set STRAPS t
 
 local PREPARE = [==[
 local straps, folder, options = ...
-vim.env.HOME, vim.env.XDG_RUNTIME_DIR = folder .. "/home", folder .. "/run"
-for _, each in ipairs({ "/home", "/run", "/org", "/books", "/sessions", "/other" }) do vim.fn.mkdir(folder .. each, "p") end
+vim.env.HOME, vim.env.XDG_RUNTIME_DIR, vim.env.TMPDIR = folder .. "/home", folder .. "/run", folder .. "/tmp"
+for _, each in ipairs({ "/home", "/run", "/tmp", "/org", "/books", "/sessions", "/other" }) do vim.fn.mkdir(folder .. each, "p") end
 for _, name in ipairs({ "data", "state", "cache", "config" }) do
   assert(not vim.fn.stdpath(name):find("/%.local/"), name .. " is not private")
 end
@@ -108,7 +108,8 @@ local M = {}
 
 function M.begin(options)
   options = options or {}
-  local child = dofile(vim.fs.dirname(vim.fs.abspath(arg[0])) .. "/child.lua").start(options.width or 110, options.height or 40)
+  local start = dofile(vim.fs.dirname(vim.fs.abspath(arg[0])) .. "/child.lua").start
+  local child = start(options.width or 110, options.height or 40, options.shows_messages)
   local folder = options.folder or vim.uv.fs_realpath(vim.fs.dirname(vim.fn.tempname())) .. "/" .. vim.fs.basename(vim.fn.tempname())
   child.lua(PREPARE, straps, folder, { states = options.states, todo = options.todo, PAUSE = options.PAUSE, LOOK = options.LOOK,
     TELL = options.TELL })

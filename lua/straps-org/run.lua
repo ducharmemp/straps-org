@@ -4,6 +4,7 @@ local config = require("straps-org.config")
 local disk = require("straps-org.disk")
 local draw = require("straps-org.draw")
 local edit = require("straps-org.edit")
+local messages = require("straps-org.messages")
 local parse = require("straps-org.parse")
 local paths = require("straps-org.paths")
 local results = require("straps-org.run_result")
@@ -17,7 +18,8 @@ local LONGEST_END = 1500
 
 local runs, last_outputs, output_buf = {}, {}, nil
 
-local function say(text, level) vim.notify("Org: " .. text, level or vim.log.levels.WARN) end
+local function say(text, level) messages.answer("Org: " .. text, level) end
+local function show(text, level) messages.show("Org: " .. text, level) end
 
 local function straps_loaded() return package.loaded["straps"] ~= nil end
 
@@ -26,7 +28,7 @@ local function tool_is_running()
   return registry ~= nil and registry.tool_body_running_here ~= nil and registry.tool_body_running_here()
 end
 
-local function show_output(title, sections)
+local function show_output(title, sections, tell_user)
   local lines = { title }
   for _, section in ipairs(sections) do
     vim.list_extend(lines, { "", section[1] })
@@ -43,7 +45,7 @@ local function show_output(title, sections)
   if fn.win_findbuf(output_buf)[1] then return end
   local win = api.nvim_get_current_win()
   local ok = pcall(function() vim.cmd("noautocmd belowright sbuffer " .. output_buf) end)
-  if not ok then return say(title .. ". The window for the output cannot open here") end
+  if not ok then return tell_user(title .. ". The window for the output cannot open here") end
   api.nvim_win_set_height(0, math.max(3, math.min(#lines, math.floor(vim.o.lines / 3))))
   api.nvim_set_current_win(win)
 end
@@ -55,13 +57,13 @@ local function printed(item, out, most)
   return value and results.as_text(value) or (results.lines(out.stdout, most))
 end
 
-local function show_result(item, out, title)
+local function show_result(item, out, title, tell_user)
   local sections = {}
   local errors, lines = results.lines(out.stderr), printed(item, out)
   if #errors > 0 then sections[1] = { item.is_wrapped and "Errors, and what the code printed:" or "Errors:", errors } end
   if #lines > 0 then sections[#sections + 1] = { "Output:", lines } end
   if #sections == 0 then sections[1] = { "The block printed nothing.", {} } end
-  show_output(title, sections)
+  show_output(title, sections, tell_user or show)
 end
 
 local function read(buf)
@@ -73,6 +75,10 @@ end
 local function real_path(name) return paths.resolve(name) or name end
 
 local function path_of(buf) return real_path(api.nvim_buf_get_name(buf)) end
+
+local function of_buffer(list, buf)
+  return vim.iter(vim.tbl_values(list)):find(function(each) return each.buf == buf end) or list[path_of(buf)]
+end
 
 local function shown_path(name, real)
   return real == name and name or ("%s, which leads to %s"):format(name, real)
@@ -115,18 +121,18 @@ local function target_of(item, block, path)
     mode = source.mode(headers["file-mode"], "file-mode"), writes = writes, is_unsaved = has_unsaved_buffer(answer.path) }
 end
 
-local function prepare(buf, row, names, view)
-  local outline, settings, blocks = view.outline, view.settings, view.blocks
+local function prepare(view, row, names)
+  local outline, blocks, path = view.outline, view.blocks, view.path
   local block
   for _, each in ipairs(blocks) do if each.row == row then block = each end end
   if not block then return { problem = "there is no source block here" } end
-  local path = path_of(buf)
   local item = code.build(block, blocks, outline, path, names)
-  item.buf, item.path, item.label, item.row = buf, path, label_of(block), row
+  item.buf, item.path, item.label, item.row, item.is_check = view.buf, path, label_of(block), row, view.is_check
   item.is_inside = code.inside_result(outline, block.row)
   if item.problem then return item end
   return code.attempt(item, function()
     item.real_folder = real_path(item.folder)
+    if item.is_check then return end
     item.target = target_of(item, block, path)
     local handling = item.words.handling
     if handling == "append" or handling == "prepend" then
@@ -139,12 +145,13 @@ end
 
 local function view_of(buf)
   local outline, settings = read(buf)
-  return { outline = outline, settings = settings, blocks = source.blocks(outline, settings) }
+  return { buf = buf, path = path_of(buf), outline = outline, settings = settings, blocks = source.blocks(outline, settings) }
 end
 
 local QUIET = { silent = true, none = true, discard = true }
 
 local function result_place(item)
+  if item.is_check then return "only the exit code counts. Nothing is written below the block" end
   if QUIET[item.words.handling] then return "is not written into the Org file" end
   return (item.target and "a link " or "") .. (item.block.name and "at #+RESULTS: " .. item.block.name or "below the block")
 end
@@ -153,7 +160,9 @@ local function facts_of(item)
   local function fact(name, text, group)
     return { { (" %-10s"):format(name), "StrapsOrgDim" }, { (agents.readable(text)), group } }
   end
-  local rows = { fact("Block", item.label), fact("Program", table.concat(item.programs, ", ")),
+  local name = item.shown_label or item.label
+  local label = ("%s, runs after DONE, without another question. After %d s it is stopped"):format(name, item.timeout)
+  local rows = { item.is_check and fact("Check", label) or fact("Block", item.label), fact("Program", table.concat(item.programs, ", ")),
     fact("Folder", shown_path(item.folder, item.real_folder)) }
   if item.is_inside then rows[#rows + 1] = { { " ! A program wrote this block as a result", "StrapsOrgLate" } } end
   for _, each in ipairs(item.made) do rows[#rows + 1] = fact("", "this folder is made: " .. each, "StrapsOrgLate") end
@@ -257,10 +266,10 @@ local function start_with_straps(run, command, on_done)
   if type(pipeline.observe_command) ~= "function" then return on_done(nil, "this version of Straps is too old to run blocks") end
   require("straps.ui").load_registries()
   registry.freeze_guards()
-  if next(registry.granted(run.buf)) then return on_done(nil, "this buffer holds permissions already, so nothing was run") end
-  local function forget() registry.clear_grants(run.buf) end
+  if next(registry.granted(run.scope)) then return on_done(nil, "this buffer holds permissions already, so nothing was run") end
+  local function forget() registry.clear_grants(run.scope) end
   local co
-  local ctx = { bufnr = run.buf, cancelled = function() return run.stopped_by ~= nil end,
+  local ctx = { bufnr = run.scope, cancelled = function() return run.stopped_by ~= nil end,
     on_cancel = function(stop) run.stops[#run.stops + 1] = stop end }
   local slots = registry.subprocess_state()
   function ctx.await(start)
@@ -278,7 +287,7 @@ local function start_with_straps(run, command, on_done)
     end)
     if #slots.waiters <= queued then
       run.begun = uv.hrtime()
-      draw_state(run)
+      run.on_begin()
     end
     if not is_done then
       is_waiting = true
@@ -288,10 +297,10 @@ local function start_with_straps(run, command, on_done)
   end
   co = coroutine.create(function()
     local ok, result = pcall(function()
-      local before = registry.set_active_scope(run.buf)
+      local before = registry.set_active_scope(run.scope)
       local key = registry.tool_grant_key("bash")
       registry.set_active_scope(before)
-      registry.grant(run.buf, key)
+      registry.grant(run.scope, key)
       return pipeline.observe_command({ command = command, timeout_ms = run.timeout * 1000 }, ctx)
     end)
     forget()
@@ -379,17 +388,72 @@ local function remove_folder(run)
   run.folder = nil
   pcall(open_folders, folder)
   pcall(vim.fs.rm, folder, { recursive = true, force = true })
-  if uv.fs_lstat(folder) then say("the private folder of the run stays: " .. folder) end
+  if uv.fs_lstat(folder) then show("the private folder of the run stays: " .. folder) end
 end
 
+local ENDS = {
+  { kind = "time", "exceeded its timeout", "it took longer than" },
+  { kind = "size", "output exceeded", "the output is larger" },
+  { kind = "signal", "signal %d+ killed bash", "the signal %d+ ended it" },
+}
+
+local function end_of(run, result, problem)
+  local item = run.item
+  if not result then
+    local kind = run.stopped_by and "stopped" or "refused"
+    for _, each in ipairs(kind == "refused" and ENDS or {}) do
+      if problem:find(each[1]) or problem:find(each[2]) then kind = each.kind end
+    end
+    local why = ("%s: %s"):format(item.label, run.stopped_by and "stopped. Its output is dropped" or problem)
+    local last = run.buf and of_buffer(last_outputs, run.buf) or last_outputs[run.path] or {}
+    last_outputs[run.path] = vim.tbl_extend("force", last, { later = why })
+    return { kind = kind, problem = problem, words = why, signal = kind == "signal" and problem:match("signal (%d+)") or nil }
+  end
+  local stdout, stderr = after_marker(result.stdout, item.names.marker), after_marker(result.stderr, item.names.marker)
+  local out = { stdout = stdout or result.stdout, stderr = stderr or result.stderr, has_begun = stdout ~= nil }
+  last_outputs[run.path] = { buf = item.buf, item = item, out = out, exit = result.exit, time = os.date("%H:%M:%S") }
+  return { kind = "exit", exit = result.exit, out = out }
+end
+
+function M.start(item, scope, given)
+  local ok, problem = uv.fs_mkdir(item.names.folder, 448)
+  if not ok then return nil, "the private folder cannot be made, so nothing was run: " .. tostring(problem) end
+  local run = { buf = item.buf, path = item.path, scope = scope, item = item, stops = {}, folder = item.names.folder,
+    timeout = item.timeout, on_begin = given.on_begin or function() end }
+  runs[run.path] = run
+  given.on_ready(run)
+  local is_settled = false
+  function run.on_done(result, why)
+    if is_settled then return end
+    is_settled, runs[run.path] = true, nil
+    local ran, ended = xpcall(function()
+      if run.close then run.close() end
+      remove_folder(run)
+      return not (run.is_leaving or run.is_dropped) and end_of(run, result, why)
+    end, debug.traceback)
+    if run.is_leaving or run.is_dropped then return end
+    given.on_end(ran and ended or { kind = "error", problem = ended, words = ("%s: %s"):format(item.label, ended) })
+  end
+  if not straps_loaded() then run.begun = uv.hrtime() end
+  run.on_begin()
+  local start = straps_loaded() and start_with_straps or start_alone
+  local started, failure = pcall(start, run, item.command, run.on_done)
+  if not started then run.on_done(nil, tostring(failure)) end
+  return run
+end
+
+function M.drop(run)
+  run.is_dropped = true
+  kill_group(run)
+end
+
+function M.is_running(path) return runs[path] ~= nil end
+
 local function finish(run)
-  runs[run.buf] = nil
   if run.timer then
     run.timer:stop()
     run.timer:close()
   end
-  if run.close then run.close() end
-  remove_folder(run)
   if api.nvim_buf_is_valid(run.buf) and run.shown then pcall(api.nvim_buf_del_extmark, run.buf, NS, run.shown) end
 end
 
@@ -436,7 +500,7 @@ local function put_in_file(item, result, before)
   if target.mode and (writes or now ~= before) then
     local ok, problem = false, "it leads to another place now"
     if is_same then ok, problem = uv.fs_chmod(target.real, target.mode) end
-    if not ok then say(("%s did not get its mode: %s"):format(target.path, problem)) end
+    if not ok then show(("%s did not get its mode: %s"):format(target.path, problem)) end
   end
   return { kind = "file", link = link_to(target.path, item) }, now ~= before and bytes ~= ""
 end
@@ -474,7 +538,7 @@ local function write_result(run, out, on_end)
     end
   end
   if QUIET[item.words.handling] then
-    say(("%s ran. %s"):format(item.label, printed(item, out, 1)[1] or "It printed nothing"), vim.log.levels.INFO)
+    show(("%s ran. %s"):format(item.label, printed(item, out, 1)[1] or "It printed nothing"), vim.log.levels.INFO)
     return on_end(true)
   end
   if not api.nvim_buf_is_loaded(run.buf) then return keep("the Org file was closed, so nothing was written") end
@@ -487,12 +551,12 @@ local function write_result(run, out, on_end)
   local more = result.more
   local hunk, note, is_same = results.write(view.outline, view.settings, item, block, with_rest(result))
   if is_same then
-    say(("%s: %s"):format(item.label, note), vim.log.levels.INFO)
+    show(("%s: %s"):format(item.label, note), vim.log.levels.INFO)
     return on_end(true)
   end
   if not hunk then return keep(note) end
-  if note then say(("%s: %s"):format(item.label, note)) end
-  if more then say(("%s: %d more lines are only in the output window"):format(item.label, more), vim.log.levels.INFO) end
+  if note then show(("%s: %s"):format(item.label, note)) end
+  if more then show(("%s: %d more lines are only in the output window"):format(item.label, more), vim.log.levels.INFO) end
   if opens then show_result(item, out, item.label .. ": the program wrote the file itself, so its output is only here") end
   local function permit(path, reason, done)
     done(fn.confirm(("%s is protected (%s). Edit it?"):format(path, reason), "&Yes\n&No", 2) == 1)
@@ -501,78 +565,67 @@ local function write_result(run, out, on_end)
     text = { hunks = { hunk } } }, function(answer)
     if not answer.ok then return keep(answer.message or answer.reason) end
     local message = results.lines(out.stderr, 1)[1]
-    if message then say(("%s ran, with messages: %s"):format(item.label, fn.strcharpart(message, 0, 100)), vim.log.levels.INFO) end
+    if message then show(("%s ran, with messages: %s"):format(item.label, fn.strcharpart(message, 0, 100)), vim.log.levels.INFO) end
     for _, win in ipairs(fn.win_findbuf(run.buf)) do draw.refresh(win) end
     on_end(true)
   end)
 end
 
-local function settle(run, result, problem, on_end)
+local function settle(run, ended, on_end)
   finish(run)
   local item = run.item
   local function done(is_written)
     forget_mark(run)
     on_end(is_written)
   end
-  if run.is_leaving then return end
-  if not result then
-    local why = ("%s: %s"):format(item.label, run.stopped_by and "stopped. Its output is dropped" or problem)
-    last_outputs[run.buf] = vim.tbl_extend("force", last_outputs[run.buf] or {}, { later = why })
-    say(why)
+  if ended.kind ~= "exit" then
+    show(ended.words)
     return done(false)
   end
-  local stdout, stderr = after_marker(result.stdout, item.names.marker), after_marker(result.stderr, item.names.marker)
-  local out = { stdout = stdout or result.stdout, stderr = stderr or result.stderr, has_begun = stdout ~= nil }
-  last_outputs[run.buf] = { item = item, out = out, exit = result.exit, time = os.date("%H:%M:%S") }
-  if not stdout then
+  local out = ended.out
+  if not out.has_begun then
     show_result(item, out, item.label .. ": the login profile ended before the block began")
     return done(false)
   end
-  if result.exit ~= 0 then
+  if ended.exit ~= 0 then
     local hint = ""
-    if item.language == "python" and not item.is_wrapped and result.stderr:find("'return' outside function", 1, true) then
+    if item.language == "python" and not item.is_wrapped and out.stderr:find("'return' outside function", 1, true) then
       hint = ". Add :results value to use return"
     end
-    show_result(item, out, ("%s failed with exit code %d. The earlier result stays%s"):format(item.label, result.exit, hint))
+    show_result(item, out, ("%s failed with exit code %d. The earlier result stays%s"):format(item.label, ended.exit, hint))
     return done(false)
   end
   write_result(run, out, done)
 end
 
-local function launch(item, on_end)
+local function launch(item, on_end, tell_user)
   local buf = item.buf
-  if runs[buf] then
-    say("a block of this file runs already")
+  if of_buffer(runs, buf) then
+    tell_user("a block of this file runs already")
     return on_end(false)
   end
-  local ok, problem = uv.fs_mkdir(item.names.folder, 448)
-  if not ok then
-    say("the private folder cannot be made, so nothing was run: " .. tostring(problem))
+  local run
+  local started, problem = M.start(item, buf, {
+    on_ready = function(given)
+      run = given
+      run.mark = api.nvim_buf_set_extmark(buf, NS, item.row, 0, {})
+      if item.target then run.file_before = state_of_file(item.target.real) end
+      run.timer = uv.new_timer()
+      run.timer:start(1000, 1000, vim.schedule_wrap(function() if runs[run.path] == run then draw_state(run) end end))
+    end,
+    on_begin = function() draw_state(run) end,
+    on_end = function(ended) settle(run, ended, on_end) end,
+  })
+  if not started then
+    tell_user(problem)
     return on_end(false)
   end
-  local run = { buf = buf, item = item, stops = {}, folder = item.names.folder, timeout = item.timeout }
-  run.mark = api.nvim_buf_set_extmark(buf, NS, item.row, 0, {})
-  runs[buf] = run
-  if item.target then run.file_before = state_of_file(item.target.real) end
-  run.timer = uv.new_timer()
-  run.timer:start(1000, 1000, vim.schedule_wrap(function() if runs[buf] == run then draw_state(run) end end))
-  local is_settled = false
-  function run.on_done(result, why)
-    if is_settled then return end
-    is_settled = true
-    settle(run, result, why, on_end)
-  end
-  if not straps_loaded() then run.begun = uv.hrtime() end
-  draw_state(run)
-  local start = straps_loaded() and start_with_straps or start_alone
-  local started, failure = pcall(start, run, item.command, run.on_done)
-  if not started then run.on_done(nil, tostring(failure)) end
 end
 
 local function refusal(buf)
   if api.nvim_buf_get_name(buf) == "" then return "save the file first. A result needs a file" end
   if tool_is_running() then return "a tool of an agent runs now. Only you can run a block" end
-  if runs[buf] then return ("a block of this file runs already. %svk stops it"):format(config.options().prefix) end
+  if of_buffer(runs, buf) then return ("a block of this file runs already. %svk stops it"):format(config.options().prefix) end
   if source.unwritten(buf) then return "an edit window of a block holds text that is not written back. Write it back or drop it first" end
 end
 
@@ -583,18 +636,18 @@ local function protected_file_allowed(item)
   return fn.confirm(("The run changes the file %s, which is protected (%s). Go on?"):format(name, target.protected), "&Yes\n&No", 2) == 1
 end
 
-local function run_one(buf, find_row, on_end, shown)
+local function run_one(buf, find_row, on_end, tell_user, shown)
   local row = find_row()
   local names = shown and shown.names or code.names()
-  local item = row and prepare(buf, row, names, view_of(buf)) or { problem = "the block is gone" }
+  local item = row and prepare(view_of(buf), row, names) or { problem = "the block is gone" }
   if item.problem then
-    say((item.label and item.label .. ": " or "") .. item.problem)
+    tell_user((item.label and item.label .. ": " or "") .. item.problem)
     return on_end(false)
   end
-  if shown and signature(shown) == signature(item) then return launch(item, on_end) end
+  if shown and signature(shown) == signature(item) then return launch(item, on_end, tell_user) end
   if shown then
-    say(item.label .. " changed since you saw it, so it is shown again", vim.log.levels.INFO)
-    return run_one(buf, find_row, on_end)
+    tell_user(item.label .. " changed since you saw it, so it is shown again", vim.log.levels.INFO)
+    return run_one(buf, find_row, on_end, tell_user)
   end
   if not protected_file_allowed(item) then return on_end(false) end
   ask({ item }, {}, function()
@@ -603,7 +656,7 @@ local function run_one(buf, find_row, on_end, shown)
       say(why)
       return on_end(false)
     end
-    run_one(buf, find_row, on_end, item)
+    run_one(buf, find_row, on_end, say, item)
   end, function() on_end(false) end)
 end
 
@@ -628,7 +681,7 @@ function M.run_block(ctx, kit)
   if why then kit.stop(why) end
   kit.need_modifiable(ctx)
   local find, drop = anchored(ctx.buf, block.row)
-  run_one(ctx.buf, find, drop)
+  run_one(ctx.buf, find, drop, say)
 end
 
 local function blocks_here(ctx, view)
@@ -645,18 +698,19 @@ local function run_row(buf, list)
   local function next_block(is_good)
     if index > 0 and not is_good then
       local rest = vim.tbl_map(function(each) return each.label end, vim.list_slice(list, index + 1))
-      if #rest > 0 then say("did not run: " .. table.concat(rest, ", ")) end
+      if #rest > 0 then show("did not run: " .. table.concat(rest, ", ")) end
       return drop_all()
     end
     index = index + 1
     local each = list[index]
     if not each then return drop_all() end
     local why = api.nvim_buf_is_loaded(buf) and refusal(buf) or nil
+    local tell_user = index == 1 and say or show
     if why then
-      say(why)
+      tell_user(why)
       return next_block(false)
     end
-    run_one(buf, each.find, next_block, each.item)
+    run_one(buf, each.find, next_block, tell_user, each.item)
   end
   next_block(true)
 end
@@ -671,7 +725,7 @@ function M.run_all(ctx, kit)
   local items, notes, list, earlier = {}, {}, {}, {}
   for _, block in ipairs(here) do
     local label = label_of(block)
-    local item = prepare(ctx.buf, block.row, code.names(), view)
+    local item = prepare(view, block.row, code.names())
     local missing = item.state and item.state.missing
     if block.resting then
       notes[#notes + 1] = { label = label, reason = "its heading rests" }
@@ -697,25 +751,25 @@ function M.run_all(ctx, kit)
 end
 
 function M.run_stop(ctx, kit)
-  local run = runs[ctx.buf]
+  local run = of_buffer(runs, ctx.buf)
   if not run then kit.stop("no block of this file runs") end
   kill_group(run)
 end
 
 function M.run_output(ctx, kit)
-  local last = last_outputs[ctx.buf]
+  local last = of_buffer(last_outputs, ctx.buf)
   if not last then kit.stop("no block of this file ran yet") end
   if not last.item then kit.stop(last.later) end
   local title = ("%s ended at %s with exit code %d"):format(last.item.label, last.time, last.exit)
-  show_result(last.item, last.out, last.later and ("%s. This is an earlier run. The last one is %s"):format(title, last.later) or title)
+  show_result(last.item, last.out, last.later and ("%s. This is an earlier run. The last one is %s"):format(title, last.later) or title, say)
 end
 
 function M.run_text(ctx, kit)
   local block = block_at(ctx, kit)
-  local item = prepare(ctx.buf, block.row, code.names(), view_of(ctx.buf))
+  local item = prepare(view_of(ctx.buf), block.row, code.names())
   if item.problem then kit.stop(item.problem) end
   show_output(item.label .. ": this would run. Nothing was run",
-    { { "Facts:", flat(facts_of(item)) }, { "Text for bash:", flat(text_rows(item)) } })
+    { { "Facts:", flat(facts_of(item)) }, { "Text for bash:", flat(text_rows(item)) } }, say)
 end
 
 function M.run_remove(ctx, kit)
@@ -738,13 +792,19 @@ function M.run_remove(ctx, kit)
 end
 
 api.nvim_create_autocmd("VimLeavePre", { group = api.nvim_create_augroup("straps-org-run", {}), callback = function()
-  for _, run in pairs(runs) do
+  for _, run in pairs(vim.tbl_extend("force", {}, runs)) do
     run.is_leaving = true
     kill_group(run)
     remove_folder(run)
   end
 end })
 
-api.nvim_create_autocmd("BufWipeout", { group = "straps-org-run", callback = function(event) last_outputs[event.buf] = nil end })
+api.nvim_create_autocmd("BufWipeout", { group = "straps-org-run", callback = function(event)
+  for path, last in pairs(last_outputs) do if last.buf == event.buf then last_outputs[path] = nil end end
+end })
+
+M.prepare, M.signature = prepare, signature
+
+function M.shown(item) return vim.list_extend(vim.list_extend(facts_of(item), { { { "" } } }), text_rows(item)) end
 
 return M

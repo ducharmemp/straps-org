@@ -9,6 +9,15 @@ local NS = api.nvim_create_namespace("straps-org-calendar")
 local MONTH = 20
 local GAP = 4
 local WEEKS = 6
+local function key_codes(names)
+  local out = {}
+  for name in names:gmatch("%S+") do out[vim.keycode("<" .. name .. ">")] = true end
+  return out
+end
+local EDITS = key_codes("Left Right Up Down S-Left S-Right S-Up S-Down C-Left C-Right PageUp PageDown kPageUp kPageDown LeftMouse "
+  .. "Home End S-Home S-End C-Home C-End kHome kEnd BS Del kDel C-H C-W C-T C-D C-O C-C Esc")
+local TAKES_KEY = key_codes("C-R C-V C-Q C-K C-X C-Bslash")
+local EMPTY_LINE = vim.keycode("<C-U>")
 local WEEKDAYS = { "Su", "Mo", "Tu", "We", "Th", "Fr", "Sa" }
 M.MONTHS = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" }
 
@@ -108,7 +117,7 @@ end
 
 function M.ask(options, on_text)
   local today, base = M.today(), options.base
-  local start = options.default or ""
+  local old = options.default ~= "" and options.default or nil
   local back, was_insert = api.nvim_get_current_win(), api.nvim_get_mode().mode:find("^i") ~= nil
   local marks, marked_month = {}, nil
   local function mark(chosen)
@@ -130,11 +139,21 @@ function M.ask(options, on_text)
   local function float(buf, enter, place) return api.nvim_open_win(buf, enter, vim.tbl_extend("force", outer, place)) end
   local shown = float(page, false, { row = top, col = left, height = height, focusable = false })
   local input = float(line, true, { row = top + height - 2, col = left + 2, height = 1, width = used, zindex = 81 })
-  api.nvim_buf_set_lines(line, 0, -1, false, { start })
   vim.wo[input].wrap, vim.wo[input].winhighlight = false, "NormalFloat:StrapsOrgCode"
-  local open = true
+  local open, is_emptied, before, listener = true, false, "", nil
 
-  local function typed() return api.nvim_buf_get_lines(line, 0, 1, false)[1] or "" end
+  local function written_text() return api.nvim_buf_get_lines(line, 0, 1, false)[1] or "" end
+  local function kept()
+    if written_text():find("%S") then return nil end
+    if is_emptied then old = nil end
+    return old
+  end
+  local function typed() return kept() or written_text() end
+  local function put(text)
+    if kept() then old = nil end
+    api.nvim_buf_set_lines(line, 0, -1, false, { text })
+    api.nvim_win_set_cursor(input, { 1, #text })
+  end
 
   local function read(text)
     if not text:find("%S") or options.none and vim.trim(text) == "none" then return nil, nil end
@@ -162,20 +181,21 @@ function M.ask(options, on_text)
     body[#body + 1] = { note }
     M.write(page, NS, body)
     api.nvim_buf_clear_namespace(line, NS, 0, -1)
-    if typed() == "" then
-      local hint = { { "fri 10:00, +3d, 5 jan +1w, or arrows", "StrapsOrgDim" } }
-      api.nvim_buf_set_extmark(line, NS, 0, 0, { virt_text = hint, virt_text_pos = "overlay" })
+    if kept() or written_text() == "" then
+      local hint = old and { old, "StrapsOrgChosen" } or { "fri 10:00, +3d, 5 jan +1w, or arrows", "StrapsOrgDim" }
+      api.nvim_buf_set_extmark(line, NS, 0, 0, { virt_text = { hint }, virt_text_pos = "overlay" })
     end
   end
 
   local function close(text)
     if not open then return end
     open = false
+    vim.on_key(nil, listener)
     local cursor = api.nvim_win_is_valid(back) and api.nvim_win_get_cursor(back)
     local leaves = not was_insert and api.nvim_get_mode().mode:find("^i") ~= nil
     local function finish()
       if leaves and cursor and api.nvim_get_current_win() == back then pcall(api.nvim_win_set_cursor, back, cursor) end
-      on_text(text)
+      require("straps-org.actions").guard(on_text, text)
     end
     if leaves then
       api.nvim_create_autocmd("InsertLeave", { once = true, callback = vim.schedule_wrap(finish) })
@@ -193,8 +213,7 @@ function M.ask(options, on_text)
       if not moved then return end
       moved.active = true
       local text = date.format(moved):gsub("[<>]", "")
-      api.nvim_buf_set_lines(line, 0, -1, false, { text })
-      api.nvim_win_set_cursor(input, { 1, #text })
+      put(text)
       show()
     end
   end
@@ -216,11 +235,19 @@ function M.ask(options, on_text)
     close((typed():find("%S") or not options.none) and typed() or nil)
   end)
   map({ "<Esc>", "<C-c>" }, function() close(nil) end)
-  api.nvim_create_autocmd({ "TextChanged", "TextChangedI" }, { buffer = line, callback = show })
+  api.nvim_create_autocmd({ "TextChanged", "TextChangedI", "TextChangedP" }, { buffer = line, callback = show })
   api.nvim_create_autocmd({ "WinLeave", "BufLeave" }, { buffer = line, callback = function()
     vim.schedule(function() close(nil) end)
   end })
   show()
+  listener = vim.on_key(function(key)
+    if not old or api.nvim_get_current_buf() ~= line or api.nvim_get_mode().mode:find("^c") then return end
+    local drawn, plain, is_part = kept(), key:gsub("^\128\252.", ""), TAKES_KEY[before]
+    before = is_part and "" or plain
+    is_emptied = plain == EMPTY_LINE and not is_part
+    if drawn and EDITS[plain] and not is_part and fn.pumvisible() == 0 then put(drawn) end
+    if is_emptied or drawn and not old then vim.schedule(show) end
+  end)
   vim.cmd("startinsert!")
 end
 

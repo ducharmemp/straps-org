@@ -26,6 +26,15 @@ local function title(name)
   local entry = index.get(folder .. "/" .. name)
   return entry and (entry.outline.headings[1] or {}).title
 end
+local function count_a_second_per_look()
+  local hrtime, now = uv.hrtime, 0
+  uv.hrtime = function()
+    if not debug.getinfo(2, "S").source:find("straps-org/index.lua", 1, true) then return hrtime() end
+    now = now + 1e9
+    return now
+  end
+  return function() uv.hrtime = hrtime end
+end
 local function settle() vim.wait(130, function() return false end) end
 
 local function test(name, body)
@@ -183,17 +192,13 @@ end)
 test("a configuration changed during a refresh starts it again", function()
   for number = 1, 30 do put("org/" .. number .. ".org", "* A") end
   put("two/b.org", "* B")
-  local hrtime, now, status = uv.hrtime, 0, nil
-  uv.hrtime = function()
-    now = now + 1e9
-    return now
-  end
+  local usual_clock, status = count_a_second_per_look(), nil
   index.refresh(function(result) status = result end)
   local begun, waiting = vim.wait(5000, function() return index.status().done > 3 end, 1), 0
   for _ = 1, 3 do index.refresh(function() waiting = waiting + 1 end) end
   setup({ folder .. "/two" })
   local ended = vim.wait(5000, function() return status ~= nil end, 1)
-  uv.hrtime = hrtime
+  usual_clock()
   T.eq(3, waiting)
   T.eq({ true, true, true, 1, { "two/b.org files" } }, { begun, ended, status.complete, status.total, names() })
 end)
@@ -221,15 +226,16 @@ test("a request during a refresh starts another one", function()
 end)
 
 test("an error in a callback does not stop the others", function()
-  local schedule, reported, called = vim.schedule, 0, false
+  local notify, reported, called = vim.notify, 0, false
   index.refresh(function() error("broken") end)
   index.refresh(function() called = true end)
-  vim.schedule = function(body)
-    schedule(function() if not pcall(body) then reported = reported + 1 end end)
+  vim.notify = function(text, level)
+    if level == vim.log.levels.ERROR and text:find("broken", 1, true) then reported = reported + 1 end
   end
   local ok = vim.wait(5000, function() return called end, 1)
-  vim.schedule = schedule
-  T.eq({ true, 1 }, { ok and vim.wait(1000, function() return reported > 0 end, 1), reported })
+  local is_reported = vim.wait(1000, function() return reported > 0 end, 1)
+  vim.notify = notify
+  T.eq({ true, true, 1 }, { ok, is_reported, reported })
 end)
 
 local function place(target)
@@ -253,11 +259,7 @@ end)
 
 test("requests after a refresh has begun wait for one more", function()
   for number = 1, 30 do put("org/" .. number .. ".org", "* A") end
-  local hrtime, now, calls, events = uv.hrtime, 0, {}, 0
-  uv.hrtime = function()
-    now = now + 1e9
-    return now
-  end
+  local usual_clock, calls, events = count_a_second_per_look(), {}, 0
   local group = api.nvim_create_augroup("StrapsOrgIndexTest", {})
   api.nvim_create_autocmd("User", { group = group, pattern = "StrapsOrgIndexed", callback = function() events = events + 1 end })
   index.refresh(function() calls[#calls + 1] = "first " .. #index.entries() end)
@@ -265,7 +267,7 @@ test("requests after a refresh has begun wait for one more", function()
   put("org/0.org", "* New")
   for _ = 1, 3 do index.refresh(function() calls[#calls + 1] = "next " .. #index.entries() end) end
   vim.wait(5000, function() return #calls == 4 and not index.status().loading end, 1)
-  uv.hrtime = hrtime
+  usual_clock()
   api.nvim_del_augroup_by_id(group)
   T.eq({ { "first 30", "next 31", "next 31", "next 31" }, 2 }, { calls, events })
 end)
@@ -428,12 +430,7 @@ test("files that read a saved setup file are read again with pauses", function()
   vim.cmd("silent edit! " .. set)
   api.nvim_buf_set_lines(0, 0, -1, false, { "#+TODO: STOP | OK" })
   vim.cmd("silent write")
-  local settings, hrtime, now, seen = config.for_lines, uv.hrtime, 0, {}
-  uv.hrtime = function()
-    now = now + 1e9
-    return now
-  end
-  local defer = vim.defer_fn
+  local settings, usual_clock, defer, seen = config.for_lines, count_a_second_per_look(), vim.defer_fn, {}
   vim.defer_fn = function(...)
     slices = slices + 1
     return defer(...)
@@ -443,7 +440,8 @@ test("files that read a saved setup file are read again with pauses", function()
     return settings(...)
   end
   refresh()
-  config.for_lines, uv.hrtime, vim.defer_fn = settings, hrtime, defer
+  usual_clock()
+  config.for_lines, vim.defer_fn = settings, defer
   T.eq({ 20, "WAIT A" }, { vim.tbl_count(seen), title("org/1.org") })
 end)
 
@@ -455,11 +453,7 @@ test("closed buffers and files marked during a refresh are read one at a time", 
   refresh()
   settle()
   refresh()
-  local settings, hrtime, defer, now, slices, seen = config.for_lines, uv.hrtime, vim.defer_fn, 0, 0, {}
-  uv.hrtime = function()
-    now = now + 1e9
-    return now
-  end
+  local settings, usual_clock, defer, slices, seen = config.for_lines, count_a_second_per_look(), vim.defer_fn, 0, {}
   vim.defer_fn = function(...)
     slices = slices + 1
     return defer(...)
@@ -478,7 +472,8 @@ test("closed buffers and files marked during a refresh are read one at a time", 
   put("org/set.txt", "#+TODO: STOP | OK")
   api.nvim_exec_autocmds("User", { pattern = "StrapsOrgChanged", data = { path = set } })
   vim.wait(5000, function() return status ~= nil end, 1)
-  config.for_lines, uv.hrtime, vim.defer_fn = settings, hrtime, defer
+  usual_clock()
+  config.for_lines, vim.defer_fn = settings, defer
   T.eq({ 20, 20, "WAIT A" }, { closed, vim.tbl_count(seen), title("org/1.org") })
 end)
 

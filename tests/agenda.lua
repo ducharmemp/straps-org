@@ -624,6 +624,188 @@ test("the calendar gives the cursor back where it was", function()
   T.eq({ 1, 5 }, child.lua("return vim.api.nvim_win_get_cursor(0)"))
 end)
 
+local OLD = "DEADLINE: <2027-01-05 Tue 10:00>"
+
+local function with_old_date()
+  child.open("* TODO One\n" .. OLD .. "\nend")
+  child.at(1, 7)
+end
+
+local function has_answer(typed, wanted)
+  settle()
+  T.eq({ typed, wanted, 1 }, { typed, child.lines()[2], child.lua("return #vim.api.nvim_list_wins()") })
+end
+
+local ANSWERS = {
+  ["<CR>"] = OLD,
+  ["<Esc>"] = OLD,
+  ["5 jan 2028<CR>"] = "DEADLINE: <2028-01-05 Wed>",
+  ["8:00<CR>"] = "DEADLINE: <2027-01-05 Tue 08:00>",
+  ["+1d<CR>"] = "DEADLINE: " .. day(1),
+  ["<C-u>+1d<CR>"] = "DEADLINE: " .. day(1),
+  [" <CR>"] = OLD,
+  ["f<BS><CR>"] = OLD,
+  ["fri<C-w><CR>"] = OLD,
+  ["f<BS>8:00<CR>"] = "DEADLINE: <2027-01-05 Tue 08:00>",
+  ["f<BS><BS>5<CR>"] = "DEADLINE: <2027-01-05 Tue 10:05>",
+  ["<C-r>a<CR>"] = "DEADLINE: <2029-03-03 Sat>",
+  ["<C-r><Esc>5 jan 2028<CR>"] = "DEADLINE: <2028-01-05 Wed>",
+  ["<C-r><C-o>a<CR>"] = "DEADLINE: <2029-03-03 Sat>",
+  ['<C-\\><C-o>"agP<CR>'] = "DEADLINE: <2029-03-03 Sat>",
+  ["<Left><CR>"] = "DEADLINE: <2027-01-04 Mon 10:00>",
+  ["<Home><Del><Del>19<CR>"] = "DEADLINE: <1927-01-05 Wed 10:00>",
+  ["<End><BS>5<CR>"] = "DEADLINE: <2027-01-05 Tue 10:05>",
+  ["<BS>5<CR>"] = "DEADLINE: <2027-01-05 Tue 10:05>",
+  ["<C-BS>5<CR>"] = "DEADLINE: <2027-01-05 Tue 10:05>",
+  ["<C-w>30<CR>"] = "DEADLINE: <2027-01-05 Tue 10:30>",
+  ["<C-o>0<Del><Del>19<CR>"] = "DEADLINE: <1927-01-05 Wed 10:00>",
+  ["<C-Left><Del><Del>30<CR>"] = "DEADLINE: <2027-01-05 Tue 10:30>",
+  ["<C-Right> +1w<CR>"] = "DEADLINE: <2027-01-05 Tue 10:00 +1w>",
+  ["<C-End> +1w<CR>"] = "DEADLINE: <2027-01-05 Tue 10:00 +1w>",
+  ["<S-End> +1w<CR>"] = "DEADLINE: <2027-01-05 Tue 10:00 +1w>",
+  ["<C-Home>tue <CR>"] = OLD,
+  ["<S-Home>tue <CR>"] = OLD,
+}
+
+local REMOVED = { "<C-u><CR>", "fri<C-u><CR>", "f<BS><C-u><CR>", "<End><C-u><CR>", "<End>" .. ("<C-w>"):rep(12) .. "<CR>",
+  "<Right>" .. ("<C-w>"):rep(12) .. "<CR>" }
+
+test("typing replaces the old date, and a key that moves or edits keeps it", function()
+  child.lua("vim.fn.setreg('a', '2029-03-03')")
+  for typed, wanted in pairs(ANSWERS) do
+    with_old_date()
+    keys(",d", typed)
+    has_answer(typed, wanted)
+  end
+end)
+
+test("<C-u>, or erasing the written date, removes it", function()
+  for _, typed in ipairs(REMOVED) do
+    with_old_date()
+    keys(",d", typed)
+    has_answer(typed, "end")
+  end
+end)
+
+test("a macro gets the same dates as typed keys", function()
+  child.lua("vim.fn.setreg('a', '2029-03-03')")
+  local answers = vim.tbl_extend("force", {}, ANSWERS)
+  for _, typed in ipairs(REMOVED) do answers[typed] = "end" end
+  for typed, wanted in pairs(answers) do
+    with_old_date()
+    child.lua("vim.fn.setreg('q', vim.keycode(...))", ",d" .. typed)
+    keys("@q")
+    has_answer(typed, wanted)
+  end
+end)
+
+test("pasted text replaces the old date, and a click keeps it", function()
+  with_old_date()
+  keys(",d")
+  child.lua("vim.api.nvim_paste('2029-03-03', true, -1)")
+  keys("<CR>")
+  has_answer("paste", "DEADLINE: <2029-03-03 Sat>")
+  with_old_date()
+  keys(",d")
+  child.lua("local at = vim.api.nvim_win_get_position(0) vim.api.nvim_input_mouse('left', 'press', '', 0, at[1], at[2] + 30)")
+  child.settle()
+  keys(" +1w<CR>")
+  has_answer("click", "DEADLINE: <2027-01-05 Tue 10:00 +1w>")
+end)
+
+test("completion replaces the old date, and the calendar follows while its menu is open", function()
+  local function open_completion(typed)
+    child.open("* TODO One\n" .. OLD .. "\ntomorrow tomorrows")
+    child.at(1, 7)
+    child.lua("_G.complete = vim.o.complete vim.o.complete = '.,w'")
+    keys(",d", typed)
+    child.lua("vim.o.complete = _G.complete")
+  end
+  open_completion("tomo<C-n>")
+  local shown = child.lua([[
+    local text = {}
+    for _, win in ipairs(vim.api.nvim_list_wins()) do
+      vim.list_extend(text, vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(win), 0, -1, false))
+    end
+    return { vim.fn.pumvisible(), vim.api.nvim_get_current_line(), table.concat(text, "\n"),
+      #vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_create_namespace("straps-org-calendar"), 0, -1, {}) }
+  ]])
+  T.eq({ 1, "tomorrow", true, 0 }, { shown[1], shown[2], shown[3]:find("Due " .. day(1):sub(2, -2), 1, true) ~= nil, shown[4] })
+  keys("<CR>")
+  has_answer("tomo<C-n><CR>", "DEADLINE: " .. day(1))
+  open_completion("<C-n><C-e><CR>")
+  has_answer("<C-n><C-e><CR>", OLD)
+end)
+
+test("a key that the user mapped to a movement keeps the old date", function()
+  child.lua("vim.keymap.set('i', '<C-b>', '<Home>')")
+  with_old_date()
+  keys(",d", "<C-b><Del><Del>19<CR>")
+  child.lua("vim.keymap.del('i', '<C-b>')")
+  has_answer("<C-b>", "DEADLINE: <1927-01-05 Wed 10:00>")
+end)
+
+test("the old date is drawn as chosen while the line is blank, and the calendar follows", function()
+  local function drawn()
+    local shown = child.lua([[
+      local mark = vim.api.nvim_buf_get_extmarks(0, -1, 0, -1, { details = true })[1]
+      return { mark and mark[4].virt_text[1] or "", vim.api.nvim_get_current_line() }
+    ]])
+    return { shown[1], shown[2], table.concat(child.screen(), "\n"):match("Due:? (.-)%s*\n") }
+  end
+  local chosen = { { "2027-01-05 Tue 10:00", "StrapsOrgChosen" }, "", "2027-01-05 Tue 10:00" }
+  with_old_date()
+  keys(",d")
+  T.eq(chosen, drawn())
+  keys("5 jan 2028")
+  T.eq({ "", "5 jan 2028", "2028-01-05 Wed" }, drawn())
+  keys(("<BS>"):rep(10))
+  T.eq(chosen, drawn())
+  keys(" ")
+  T.eq({ chosen[1], " ", chosen[3] }, drawn())
+  keys("<Esc>")
+  settle()
+  keys(",d", "<End>")
+  T.eq({ "", "2027-01-05 Tue 10:00", "2027-01-05 Tue 10:00" }, drawn())
+  keys("<Esc>")
+  settle()
+  keys(",d", "<C-u>")
+  T.eq({ { "fri 10:00, +3d, 5 jan +1w, or arrows", "StrapsOrgDim" }, "", "no date" }, drawn())
+  keys("<Esc>")
+  settle()
+end)
+
+test("the calendar stops listening to keys when it closes", function()
+  with_old_date()
+  child.lua([[
+    _G.on_key, _G.listening = vim.on_key, {}
+    vim.on_key = function(listener, id, options)
+      local is_calendar = debug.getinfo(2, "S").source:find("calendar.lua", 1, true)
+      id = _G.on_key(listener, id, options)
+      if is_calendar then _G.listening[id] = listener end
+      return id
+    end
+  ]])
+  local function count() return child.lua("return vim.tbl_count(_G.listening)") end
+  keys(",d")
+  local opened = count()
+  keys("<Esc>")
+  settle()
+  local closed = count()
+  child.lua("vim.on_key = _G.on_key")
+  T.eq({ 1, 0 }, { opened, closed })
+end)
+
+test("the start date is replaced too, also when the user has another vim.ui.input", function()
+  child.open("* TODO One\nSCHEDULED: <2027-01-05 Tue>")
+  child.at(1, 7)
+  child.lua("_G.real, _G.asked = vim.ui.input, 0 vim.ui.input = function(_, done) _G.asked = _G.asked + 1 done(nil) end")
+  keys(",S", "5 jan 2028<CR>")
+  child.lua("vim.ui.input = _G.real")
+  has_answer(",S", "SCHEDULED: <2028-01-05 Wed>")
+  T.eq(0, child.lua("return _G.asked"))
+end)
+
 test("rows gives the lines of a view without a window", function()
   start(SAMPLE)
   child.lua("require('straps-org.agenda').agenda('week')")

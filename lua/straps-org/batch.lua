@@ -2,6 +2,7 @@ local address = require("straps-org.address")
 local change = require("straps-org.change")
 local config = require("straps-org.config")
 local counters = require("straps-org.counters")
+local depends = require("straps-org.depends")
 local disk = require("straps-org.disk")
 local limits = require("straps-org.limits")
 local lists = require("straps-org.lists")
@@ -13,7 +14,7 @@ local text = require("straps-org.text")
 
 local M = {}
 
-local PROTECTED = { "TOOLS", "MODEL", "BUDGET", "DEPENDS" }
+local PROTECTED = { "TOOLS", "MODEL", "BUDGET", "DEPENDS", "CHECK" }
 
 local function refuse(reason, message, more) error(vim.tbl_extend("force", { reason = reason, message = message }, more or {}), 0) end
 local function need(condition, message) if not condition then refuse("invalid", message) end end
@@ -252,12 +253,13 @@ local function run_body(state, job)
   end
 end
 
-local function created_mark(job) return "new " .. job.index end
+local function created_mark(job) return job.op .. " " .. job.index end
+local function is_inserted(origin) return type(origin) == "string" and vim.startswith(origin, "insert ") end
 
 local function added(state, lines, report, count, job)
   state:set(lines)
   local heading = state:at_row(report.row)
-  for _ = 2, count do table.insert(state.origin, heading.index, false) end
+  for _ = 2, count do table.insert(state.origin, heading.index, created_mark(job) .. " below") end
   table.insert(state.origin, heading.index, created_mark(job))
   return heading
 end
@@ -507,7 +509,7 @@ local function limits_of(outline)
       own[line.name] = (own[line.name] or "") .. (line.adds and "\n+" or "\n=") .. line.value
     end
     for name, lines in pairs(own) do effective[name] = lines .. "\n^" .. (above[name] or "") end
-    effective.DEPENDS = nil
+    effective.DEPENDS, effective.CHECK = nil, nil
     return { own = own, effective = effective, id = heading and parse.property(section, "ID") or nil, section = section }
   end
   out[0] = read(nil)
@@ -683,9 +685,10 @@ local function check_same_owner(before, after, old, new)
 end
 
 local function check_protected(state, before, old, new, moves_limits)
-  local function compare(a, b, place)
+  local function compare(a, b, place, is_new_step)
     for _, name in ipairs(PROTECTED) do
-      if a[name] ~= b[name] then refuse("protected", ("an agent cannot change %s%s"):format(name, place)) end
+      local may_differ = is_new_step and name == "DEPENDS"
+      if a[name] ~= b[name] and not may_differ then refuse("protected", ("an agent cannot change %s%s"):format(name, place)) end
     end
   end
   check_file_limits(before, state.outline, "the file")
@@ -694,13 +697,20 @@ local function check_protected(state, before, old, new, moves_limits)
   for index, heading in ipairs(state.outline.headings) do
     local place, origin = ('"%s"'):format(address.title(heading)), old[state.origin[index]]
     if origin then kept[state.origin[index]] = true end
-    compare(origin and origin.own or {}, new[index].own, " of " .. place)
+    compare(origin and origin.own or {}, new[index].own, " of " .. place, not moves_limits and is_inserted(state.origin[index]))
     if origin and not moves_limits then compare(origin.effective, new[index].effective, (", which %s inherits"):format(place)) end
   end
   for index, heading in ipairs(before.headings) do
     if not kept[index] then compare(old[index].own, {}, (' of "%s"'):format(address.title(heading))) end
   end
   if not moves_limits then check_same_owner(before, state.outline, old, new) end
+end
+
+local function check_new_steps(state)
+  for index, heading in ipairs(state.outline.headings) do
+    local problem = is_inserted(state.origin[index]) and depends.problem_of(state.outline, heading)
+    if problem then refuse("invalid", ('DEPENDS of "%s": %s'):format(address.title(heading), problem)) end
+  end
 end
 
 local function plugin_lines(section, names)
@@ -1034,6 +1044,7 @@ local function apply(outline, settings, request, context)
     if not context.bookkeeping then check_plugin_lines(state, outline, old, new, context.assigned or {}) end
   end
   check_ids(outline, state.outline)
+  if context.agent and not context.moves_limits then check_new_steps(state) end
   context.rows = rows_of(state, outline)
   context.changes = changes_of(state, outline, jobs)
   return state.outline, vim.tbl_map(function(job) return describe(state, job) end, jobs)

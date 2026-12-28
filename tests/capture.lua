@@ -217,7 +217,7 @@ test("a property needs a heading", function()
   H.answer("1")
   child.keys(",cl")
   H.settle()
-  T.eq({ "Org: a property is asked for, but the template does not start with a heading" }, child.notices())
+  T.eq({ "Org: the template asks for a property but does not start with a heading" }, child.notices())
 end)
 
 test("a template that fails says so", function()
@@ -383,7 +383,7 @@ test("a clock line without a heading is refused", function()
   child.keys(",cc")
   H.settle()
   child.keys("<C-c><C-c>")
-  T.eq({ { "Org: a CLOCK line or a log needs a heading. Start the note with a heading" }, true }, { child.notices(), H.has("CLOCK:") })
+  T.eq({ { "Org: a CLOCK line or a log needs a heading. Start with a heading" }, true }, { child.notices(), H.has("CLOCK:") })
 end)
 
 test("a property joins the drawer and stands behind the planning line", function()
@@ -505,7 +505,7 @@ test("a wrong target is named before the questions", function()
   H.answer()
   for _, key in ipairs({ "d", "e", "h" }) do child.keys(",c" .. key) end
   local notices = child.notices()
-  T.eq({ true, "Org: the template gives an empty file name", "Org: the function heading of the template did not return a title or a list of titles", 0 },
+  T.eq({ true, "Org: the template gives an empty file name", "Org: the function heading of the template did not return a title or titles", 0 },
     { notices[1]:find("is a directory. The template needs a file", 1, true) ~= nil, notices[2], notices[3], #H.asked() })
 end)
 
@@ -562,7 +562,7 @@ test("a write with a name or lines writes nothing", function()
     child.notices()
     child.keys(keys)
     H.settle()
-    T.eq({ keys, { "Org: nothing was written. Use :w without a name or lines to keep the note" } }, { keys, child.notices() })
+    T.eq({ keys, { "Org: nothing was written. A plain :w keeps the note" } }, { keys, child.notices() })
     T.eq({ keys, true, true, true }, { keys, not H.get("inbox.org"):find("mine"), H.has("* OPEN mine"), not vim.uv.fs_stat(H.path("other.org")) })
     child.keys("<C-c><C-c>")
     H.settle()
@@ -570,12 +570,12 @@ test("a write with a name or lines writes nothing", function()
   end
 end)
 
-test("text with a heading below, dates or properties needs a heading", function()
+test("text with a heading below, dates or properties needs a heading, and the message is short", function()
   for _, text in ipairs({ "intro\\n* Head", "SCHEDULED: <2026-12-26 Sat>\\nx", ":PROPERTIES:\\n:A: 1\\n:END:" }) do
     H.begin(FILES, ([[{ capture = { d = { about = "d", template = "%s", file = "work.org", datetree = {}, immediate = true } } }]]):format(text))
     child.keys(",cd")
     H.settle()
-    T.eq({ text, FILES["work.org"], true }, { text, H.get("work.org"), child.notices()[1]:find("Start the note with a heading", 1, true) ~= nil })
+    T.eq({ text, FILES["work.org"], true }, { text, H.get("work.org"), vim.fn.strdisplaywidth(child.notices()[1]) < 80 })
     child.keys("<C-c><C-k>")
     child.notices()
   end

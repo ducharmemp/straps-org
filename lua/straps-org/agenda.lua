@@ -17,7 +17,9 @@ local query = require("straps-org.query")
 local refile = require("straps-org.refile")
 local strap = require("straps-org.strap")
 local timeline = require("straps-org.timeline")
+local tutorial = require("straps-org.tutorial")
 local worked = require("straps-org.clock")
+local messages = require("straps-org.messages")
 local clipped = strap.clipped
 
 local M = {}
@@ -31,7 +33,7 @@ local WEEKDAY_NAMES = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", 
 
 local current
 
-local function say(message, level) vim.notify("Org: " .. message, level or vim.log.levels.WARN) end
+local function say(message, level) messages.answer("Org: " .. message, level) end
 
 local function today_number() return days.number(calendar.today()) end
 
@@ -138,6 +140,7 @@ end
 local function item_row(view, item, width, options, label, group)
   local record = item.record
   local info = facts_of(record).look_again(record.path)
+  if info.plan and info.plan.in_agenda then info.plan = vim.tbl_extend("force", info.plan, info.plan.in_agenda) end
   local heading, narrow = record.heading, width < NARROW
   if info.now and info.now.phase == "running" then note_time(info.now.seconds) end
   if not label then label, group = label_of(item) end
@@ -436,7 +439,9 @@ local function follow_marks(view)
     if entry then ok, heading = address.find(entry.outline, mark.address) end
     if ok then marks[key_of(mark.path, heading)] = mark else lost = lost + 1 end
   end
-  if lost > 0 then say(("%s gone, because the file changed"):format(lost == 1 and "1 mark is" or lost .. " marks are")) end
+  if lost > 0 then
+    messages.show(("Org: %s gone, because the file changed"):format(lost == 1 and "1 mark is" or lost .. " marks are"))
+  end
   view.marks = marks
 end
 
@@ -764,6 +769,10 @@ end
 local function refile_all(marks)
   local all = in_order(marks)
   if #all == 0 then return end
+  local inside = #vim.tbl_filter(function(target) return tutorial.holds(target.path) end, all)
+  if inside > 0 and inside < #all then
+    return say("some of the marked headings are in the tutorial and some are not. Mark only one kind to move them")
+  end
   local function keep(entry, heading)
     return not vim.iter(all):any(function(target)
       return target.path == entry.path and heading.row >= target.heading.row and heading.row < target.heading.subtree_end
@@ -811,7 +820,7 @@ local function refile_all(marks)
     end
     if current then current.marks = {} end
     refresh_soon()
-  end, held.drop)
+  end, held.drop, all[1].path)
 end
 
 local FOR_RECORD = { agent_stop = true, agent_open = true, agent_allow = true, agent_deny = true }
@@ -993,6 +1002,8 @@ local function go_to(day)
   current.day, current.wanted_day = day, day
   render(current)
 end
+
+function M.file_of(buf) return current and current.buf == buf and current.in_tutorial and tutorial.file() or nil end
 
 function M.is_open(buf) return current ~= nil and current.buf == buf and current.rows ~= nil end
 
@@ -1206,6 +1217,7 @@ end
 
 function M.open(view)
   look.setup()
+  local in_tutorial = tutorial.is_here()
   local buf = current and api.nvim_buf_is_valid(current.buf) and current.buf
   if buf and not api.nvim_buf_is_loaded(buf) then
     api.nvim_buf_delete(buf, { force = true })
@@ -1217,8 +1229,8 @@ function M.open(view)
     api.nvim_buf_set_name(buf, NAME)
     vim.bo[buf].bufhidden, vim.bo[buf].filetype = "hide", "straps-org-agenda"
   end
-  current = { buf = buf, parts = vim.deepcopy(view.parts), span = view.span, marks = {},
-    wanted_day = view.day or today_number(), filter = view.filter }
+  current = { buf = buf, parts = in_tutorial and tutorial.parts(view.parts) or vim.deepcopy(view.parts), span = view.span, marks = {},
+    in_tutorial = in_tutorial, wanted_day = view.day or today_number(), filter = view.filter }
   current.day = view.day or start_day(first_agenda() or current.parts[1])
   if fresh then attach(buf) end
   make_window(buf)
@@ -1280,6 +1292,7 @@ M.commands = {
   search = asked("search", "Search (words, or +word -word {pattern}): "),
   calendar = function() M.pick_day() end,
   agents = function() M.open({ parts = { { type = "agents" } } }) end,
+  tutorial = function() tutorial.open() end,
 }
 
 function M.complete(lead)

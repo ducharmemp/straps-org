@@ -814,6 +814,30 @@ test("the hook changes, silences or breaks a notice", function()
   T.eq({ { "mine", true, true, true, "@@", "[straps]" }, { 1, "" }, { 1, true }, { 'B: state DONE removed; title was "A", by the user' } }, out)
 end)
 
+test("the messages about a saved notebook wait", function()
+  local function save(line)
+    child.lua([=[
+      type_in(_G.told_path, 0, 1, { ... })
+      vim.cmd("silent write")
+      settle()
+    ]=], line)
+  end
+  child.lua([=[
+    _G.told_path = book("* A\n* B\n")
+    reader(told_path)
+  ]=])
+  T.eq({ "show", 1 }, child.kind("the save of a notebook started a run", function() save("* TODO A") end))
+  child.lua([=[define("hook.collab_on_write", "return function() error('broken') end")]=])
+  T.eq({ "show", 1 }, child.kind("hook.collab_on_write failed", function() save("* DONE A") end))
+  child.lua([=[
+    define("hook.collab_on_write", "return function() return nil end")
+    _G.usual_sending = sessions.notify
+    sessions.notify = function() return nil, "no way" end
+  ]=])
+  T.eq({ "show", 1 }, child.kind("a notebook notice was not sent", function() save("* A") end))
+  child.lua("sessions.notify = usual_sending")
+end)
+
 test("a notice that Straps refuses is sent with the next one", function()
   local out = child.lua([=[
     local path = book("* A\n* B\n")

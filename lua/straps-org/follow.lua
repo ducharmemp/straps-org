@@ -5,6 +5,7 @@ local index = require("straps-org.index")
 local jump = require("straps-org.jump")
 local links = require("straps-org.links")
 local marks = require("straps-org.marks")
+local messages = require("straps-org.messages")
 local parse = require("straps-org.parse")
 local paths = require("straps-org.paths")
 local pick = require("straps-org.pick")
@@ -17,7 +18,7 @@ local SEARCH_TIME, LOAD_TIME = 1000, 10000
 
 M.stored = {}
 
-local function say(message, level) vim.notify("Org: " .. message, level or vim.log.levels.WARN) end
+local function say(message, level) messages.answer("Org: " .. message, level) end
 
 local OUTSIDE = {}
 for name in ("png jpg jpeg gif webp bmp svg ico tiff avif heic pdf ps djvu epub mp3 ogg flac wav m4a mp4 mkv webm mov avi doc docx xls xlsx ppt "

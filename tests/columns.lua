@@ -20,6 +20,15 @@ end
 local ROWS = { exact = true, half = true, digits = true, format = true, plain = true, item = true, link = true, value = true,
   summary = true, checked = true, vlines = true, bar = true }
 
+local function on_the_day_of_the_data(run, ...)
+  local usual, noon = os.date, os.time({ year = 2026, month = 12, day = 27, hour = 12 })
+  os.date = function(format, time) return usual(format, time or noon) end
+  local ok, result, problem = pcall(run, ...)
+  os.date = usual
+  if not ok then error(result, 0) end
+  return result, problem
+end
+
 T.test("every view of the data file gives the stored result", function()
   local count, wrong = 0, {}
   for _, line in ipairs(vim.fn.readfile(vim.fs.joinpath(vim.fs.dirname(vim.fs.abspath(arg[0])), "columns.jsonl"))) do
@@ -27,7 +36,7 @@ T.test("every view of the data file gives the stored result", function()
     count = count + 1
     local entry = entry_of(view.text .. "\n* View\n#+BEGIN: columnview " .. view.block .. "\n#+END:")
     entry.heading = entry.outline.headings[#entry.outline.headings]
-    local result, problem = columns.block(" " .. view.block, entry)
+    local result, problem = on_the_day_of_the_data(columns.block, " " .. view.block, entry)
     local wanted = view.mark == "same" and view.emacs or view.here
     if view.mark == "differs" and not ROWS[view.row] or not vim.list_contains({ "same", "differs", "refused" }, view.mark) then
       wrong[#wrong + 1] = "mark " .. tostring(view.mark) .. " " .. tostring(view.row)
@@ -1022,4 +1031,13 @@ test("opening takes at most 300 ms and a key at most 10 ms at 20,000 lines", fun
   ]])
   if vim.env.SHOW then io.stdout:write(vim.inspect(times), "\n") end
   T.eq({ true, true, true, true }, { times.open <= 300 or times.open, times.j <= 10 or times.j, times.l <= 10 or times.l, times["\4"] <= 10 or times["\4"] })
+end)
+
+test("the message about a lost heading of a view waits, and a refusal comes at once", function()
+  begin("* A\n:PROPERTIES:\n:COLUMNS: %ITEM %TODO\n:END:\n** B\n* C", 5)
+  T.eq({ "show", 1 }, child.kind("the heading of this view is gone", function()
+    child.lua("vim.api.nvim_buf_set_lines(vim.fn.bufnr('a.org'), 0, 5, true, {})")
+  end))
+  begin("* A\n** B", 2)
+  T.eq({ "answer", 1 }, child.kind("there is no sum to write", function() child.keys("=") end))
 end)

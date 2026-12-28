@@ -1,6 +1,7 @@
 local actions = require("straps-org.actions")
 local cinch = require("straps-org.cinch")
 local look = require("straps-org.look")
+local messages = require("straps-org.messages")
 local strap = require("straps-org.strap")
 
 local M = {}
@@ -100,7 +101,7 @@ local function continues(typed, list)
   end)
 end
 
-function M.read(delay, list, name, groups)
+local function read(delay, list, name, groups)
   list = list or actions.list
   local typed, win = "", nil
   vim.wait(delay or DELAY, function() return fn.getchar(1) ~= 0 end, 5)
@@ -126,11 +127,14 @@ function M.read(delay, list, name, groups)
       end
     end
     if exact and not (partial and continues(typed, list)) then return exact end
-    if not partial then
-      vim.notify("Org: no action has the keys " .. typed, vim.log.levels.WARN)
-      return nil
-    end
+    if not partial then return nil, "Org: no action has the keys " .. typed end
   end
+end
+
+function M.read(...)
+  local name, problem = messages.while_reading(read, ...)
+  if problem then messages.answer(problem) end
+  return name
 end
 
 function M.open()

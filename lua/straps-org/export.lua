@@ -458,16 +458,15 @@ function M.define(kit)
     return function(outline) return address.nth(outline, path, position) or fail("the heading was not found in the text to export") end
   end
 
-  local function report(target, problem, doc, opens)
-    if problem then return kit.say(problem) end
+  local function report(target, problem, doc, opens, tell_user)
+    if problem then return tell_user(problem) end
     local problems = vim.fn.uniq(vim.fn.sort(vim.list_slice(doc and doc.problems or {})))
-    local more = #problems > 0 and ". " .. table.concat(vim.list_slice(problems, 1, 5), ", ") .. (#problems > 5
-      and (", and %d more: see :messages"):format(#problems - 5) or "") or ""
-    for at = 6, #problems do api.nvim_exec2("silent echomsg " .. fn.string(problems[at]), {}) end
-    kit.say("wrote " .. fn.fnamemodify(target, ":~") .. more, #problems == 0 and vim.log.levels.INFO or nil)
+    local more = #problems > 5 and (". %d problems:\n"):format(#problems) .. table.concat(problems, "\n")
+      or #problems > 0 and ". " .. table.concat(problems, ", ") or ""
+    tell_user("wrote " .. fn.fnamemodify(target, ":~") .. more, #problems == 0 and vim.log.levels.INFO or nil)
     if opens then
       local _, trouble = vim.ui.open(target)
-      if trouble then kit.say(trouble) end
+      if trouble then tell_user(trouble) end
     end
   end
 
@@ -533,7 +532,7 @@ function M.define(kit)
         local target = target_of(M.read(job.lines, path, job.find), path, extension or chosen)
         put(target, result, job)
         unfinished[key] = nil
-        return report(target, nil, nil, opens)
+        return report(target, nil, nil, opens, kit.say)
       end
       if words.buffer and WRITERS[chosen] then
         local text = M.text(job.lines, path, chosen, job.find)
@@ -546,10 +545,12 @@ function M.define(kit)
         return
       end
       now(key, "running")
+      local is_at_once = true
       M.file(job, function(target, trouble, doc)
         now(key, not target and "stopped" or nil)
-        report(target, trouble, doc, opens)
+        report(target, trouble, doc, opens, is_at_once and kit.say or kit.show)
       end)
+      is_at_once = false
     end)
     if not ok then
       now(key, "stopped")

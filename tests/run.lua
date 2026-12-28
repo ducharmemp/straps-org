@@ -10,7 +10,7 @@ for _, name in ipairs({ "data", "state", "cache", "config" }) do
   assert(vim.startswith(vim.fn.stdpath(name), private), "the tests must not reach the folders of the user")
 end
 
-local names = arg[1] and { arg[1] } or { "config", "setup", "date", "inline", "parse", "paths", "change", "structure", "lists", "logbook", "address", "batch", "transfer", "disk", "save", "edit", "refile", "links", "index", "table", "when", "draw", "view", "mirror", "query", "agenda", "clock", "capture", "follow", "source", "export", "complete", "remind", "api", "format", "server", "insert", "limits", "records", "docs", "sessions", "share", "share_model", "tools", "agents", "lanes", "run_blocks", "unread", "copies", "frames", "motion", "decimal", "tblfm", "formulas", "columns", "answers", "depends", "plan", "speed" }
+local names = arg[1] and { arg[1] } or { "config", "setup", "date", "inline", "parse", "paths", "change", "structure", "lists", "logbook", "address", "batch", "transfer", "disk", "save", "edit", "refile", "links", "index", "table", "when", "draw", "view", "mirror", "query", "agenda", "clock", "capture", "follow", "source", "export", "complete", "remind", "api", "format", "server", "insert", "limits", "records", "docs", "sessions", "share", "share_model", "tools", "agents", "lanes", "run_blocks", "unread", "messages", "copies", "frames", "motion", "decimal", "tblfm", "formulas", "columns", "answers", "tutorial", "depends", "plan", "checks", "tutorial_agents", "speed" }
 local passed, failed = 0, 0
 
 local T = {}

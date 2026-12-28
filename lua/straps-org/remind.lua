@@ -5,6 +5,7 @@ local index = require("straps-org.index")
 local jump = require("straps-org.jump")
 local links = require("straps-org.links")
 local look = require("straps-org.look")
+local messages = require("straps-org.messages")
 local query = require("straps-org.query")
 local strap = require("straps-org.strap")
 
@@ -166,7 +167,7 @@ local function tell(list)
   local own = config.options().remind.notify
   if own then
     local ok, problem = pcall(own, list)
-    if not ok then vim.notify("Org: the function remind.notify failed: " .. tostring(problem), vim.log.levels.ERROR) end
+    if not ok then messages.show("Org: the function remind.notify failed: " .. tostring(problem), vim.log.levels.ERROR) end
   else
     M.show(list)
   end
@@ -189,7 +190,7 @@ function M.check(now)
 end
 
 function M.go()
-  if not M.last then return vim.notify("Org: there was no reminder yet", vim.log.levels.INFO) end
+  if not M.last then return messages.answer("Org: there was no reminder yet", vim.log.levels.INFO) end
   hide()
   jump.to(M.last.path, M.last.address)
 end
@@ -212,7 +213,7 @@ function M.setup()
       local ok, problem = pcall(M.check)
       if not ok then
         M.stop()
-        vim.notify("Org: reminders are off: " .. tostring(problem), vim.log.levels.ERROR)
+        messages.show("Org: reminders are off: " .. tostring(problem), vim.log.levels.ERROR)
       end
     end)
   end))

@@ -1,3 +1,5 @@
+local messages = require("straps-org.messages")
+
 local M = {}
 local api = vim.api
 
@@ -77,8 +79,8 @@ end
 function M.tell_left_out()
   local keys = M.left_out()
   if #keys == 0 then return end
-  pcall(vim.notify_once, ("straps-org: these keys had a mapping already, which stays: %s. Set another prefix with require('straps-org').setup(), "
-    .. "or use :Org."):format(table.concat(keys, ", ")), vim.log.levels.WARN)
+  pcall(messages.show_once, ("straps-org: these keys had a mapping already, which stays: %s. Set another prefix with require('straps-org').setup(), "
+    .. "or use :Org."):format(table.concat(keys, ", ")))
 end
 
 return M

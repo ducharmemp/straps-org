@@ -1,6 +1,7 @@
 local address = require("straps-org.address")
 local config = require("straps-org.config")
 local disk = require("straps-org.disk")
+local messages = require("straps-org.messages")
 local parse = require("straps-org.parse")
 local paths = require("straps-org.paths")
 local sessions = require("straps-org.sessions")
@@ -795,7 +796,7 @@ local function send(session, waiting)
       local buf = M.loaded_buf(note.path) or vim.fn.bufadd(note.path)
       local ok, answer = pcall(sessions.on_write, { buf = buf, file = note.path, match = note.path, diff = diff, text = text }, session)
       if not ok then
-        vim.notify("straps-org: hook.collab_on_write failed: " .. tostring(answer), vim.log.levels.ERROR)
+        messages.show("straps-org: hook.collab_on_write failed: " .. tostring(answer), vim.log.levels.ERROR)
         reader = nil
       elseif answer == nil then
         answer = text
@@ -843,7 +844,8 @@ local function in_slices(run)
   local function continue()
     local ok, err = coroutine.resume(thread, pauser())
     if ok and coroutine.status(thread) ~= "dead" then return vim.defer_fn(continue, PAUSE) end
-    if not ok then error(err, 0) end
+    if ok then return end
+    messages.show("straps-org: " .. tostring(err), vim.log.levels.ERROR)
   end
   continue()
 end
@@ -891,12 +893,12 @@ local function flush(pause)
     local ok, reason = xpcall(send_pending, debug.traceback, session, started, pause)
     if reason then
       if not ok then pending[session] = nil end
-      vim.notify("straps-org: a notebook notice was not sent: " .. reason, vim.log.levels.ERROR)
+      messages.show("straps-org: a notebook notice was not sent: " .. reason, vim.log.levels.ERROR)
     end
   end
   is_flushing = false
   if #started > 0 then
-    vim.notify("straps-org: the save of a notebook started a run in " .. table.concat(started, ", "), vim.log.levels.INFO)
+    messages.show("straps-org: the save of a notebook started a run in " .. table.concat(started, ", "), vim.log.levels.INFO)
   end
 end
 

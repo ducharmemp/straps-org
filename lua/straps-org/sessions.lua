@@ -1,3 +1,5 @@
+local messages = require("straps-org.messages")
+
 local M = {}
 local api = vim.api
 
@@ -32,7 +34,6 @@ local CHANGES_TEXT = { edit = true, delete = true, lua = true, define = true, un
 
 local function straps(name) return require("straps." .. name) end
 
-local function say(text) vim.notify("straps-org: " .. text, vim.log.levels.WARN) end
 
 local function is_session(session)
   return type(session) == "number" and api.nvim_buf_is_valid(session) and vim.b[session].straps_session == true
@@ -224,7 +225,7 @@ local function call_each(list, ...)
     local ok, err = pcall(list[name], ...)
     if not ok then
       local message = ("straps-org: the listener %s failed: %s"):format(name, (tostring(err):gsub("%c", " ")))
-      vim.schedule(function() vim.notify(message, vim.log.levels.ERROR) end)
+      vim.schedule(function() messages.show(message, vim.log.levels.ERROR) end)
     end
   end
 end
@@ -297,14 +298,15 @@ function M.check_run(ctx)
   if not reason then return end
   refused[session] = reason
   straps("loop").stop(session)
-  say(reason)
+  local show = api.nvim_get_current_buf() == session and messages.answer or messages.show
+  show("straps-org: " .. reason)
 end
 
 local function send(follower, name, ...)
   local callback = follower.callbacks[name]
   if not callback then return end
   local ok, err = xpcall(callback, debug.traceback, ...)
-  if not ok then vim.schedule(function() error(err, 0) end) end
+  if not ok then vim.schedule(function() messages.show(tostring(err), vim.log.levels.ERROR) end) end
 end
 
 tell = function(session, name, ...)

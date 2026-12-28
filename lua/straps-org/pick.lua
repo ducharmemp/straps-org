@@ -1,6 +1,7 @@
 local calendar = require("straps-org.calendar")
 local chars = require("straps-org.chars")
 local look = require("straps-org.look")
+local messages = require("straps-org.messages")
 local strap = require("straps-org.strap")
 
 local M = {}
@@ -73,7 +74,7 @@ local function found_items(items, texts, typed)
 end
 
 function M.open(options, on_choice)
-  if fn.getcmdwintype() ~= "" then return vim.notify("Org: close the command-line window first", vim.log.levels.WARN) end
+  if fn.getcmdwintype() ~= "" then return messages.answer("Org: close the command-line window first") end
   look.setup()
   local items = options.items
   local texts = {}
@@ -181,7 +182,7 @@ function M.open(options, on_choice)
     local leaves = not was_insert and mode:find("^i") ~= nil
     local function finish()
       if leaves and cursor and api.nvim_get_current_win() == back then pcall(api.nvim_win_set_cursor, back, cursor) end
-      if item or text then on_choice(item, text) elseif options.on_cancel then options.on_cancel() end
+      if item or text then require("straps-org.actions").guard(on_choice, item, text) elseif options.on_cancel then options.on_cancel() end
     end
     if leaves then
       api.nvim_create_autocmd("InsertLeave", { once = true, callback = vim.schedule_wrap(finish) })

@@ -160,3 +160,16 @@ test("the run for cron ends when it fails", function()
     .. folder .. "' }, notebooks = '" .. folder .. "/b', notes = '" .. folder .. "/n.org', remind = { before = { 0 }, notify = function() error('boom') end } }) require('straps-org.remind').cron()" }):wait(8000)
   T.eq({ 1, true }, { result.code, result.stderr:find("boom", 1, true) ~= nil })
 end)
+
+test("a message about a failed reminder waits", function()
+  local soon = os.time() + 60
+  given("* TODO Now\nSCHEDULED: <" .. os.date("%Y-%m-%d %a %H:%M", soon) .. ">", "{ remind = { before = { 0 }, notify = function() error('boom') end } }")
+  T.eq({ "show", 1 }, child.kind("remind.notify failed", function()
+    child.lua("require('straps-org.remind').check(...)", child.lua([[
+      local date = require("straps-org.date")
+      local at = os.date("*t", ...)
+      return date.day_number(at.year, at.month, at.day) * 1440 + at.hour * 60 + at.min
+    ]], soon))
+  end))
+  T.eq({ "answer", 1 }, child.kind("there was no reminder yet", function() child.lua("local remind = require('straps-org.remind') remind.last = nil remind.go()") end))
+end)

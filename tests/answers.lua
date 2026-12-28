@@ -189,7 +189,7 @@ test("the menu of the agenda leaves out a marked heading that changed", function
   child.lua("vim.fn.search(' C ')")
   in_menu("delete", "t")
   T.eq(child.lua("return _G.changed"), file())
-  T.eq({ "Org: 1 mark is gone, because the file changed", GONE }, child.notices())
+  T.eq({ GONE, "Org: 1 mark is gone, because the file changed" }, child.notices())
   begin()
   agenda("B")
   child.keys("m")
@@ -1135,4 +1135,12 @@ test("a menu that is left keeps no marks, and opens fast in a long file", functi
     end
     return least]])
   T.eq(true, least < 10)
+end)
+
+test("the message about lost marks waits, and a refusal of the agenda comes at once", function()
+  begin()
+  agenda("B")
+  child.keys("m")
+  T.eq({ "show", 1 }, child.kind("1 mark is gone", function() change("delete") end))
+  T.eq({ "answer", 1 }, child.kind("this view has no days", function() child.keys("f") end))
 end)

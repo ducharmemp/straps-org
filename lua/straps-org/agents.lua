@@ -12,6 +12,7 @@ local index = require("straps-org.index")
 local limits = require("straps-org.limits")
 local logbook = require("straps-org.logbook")
 local look = require("straps-org.look")
+local messages = require("straps-org.messages")
 local parse = require("straps-org.parse")
 local paths = require("straps-org.paths")
 local records = require("straps-org.records")
@@ -45,7 +46,8 @@ local works, chosen, asking, is_seen = {}, {}, {}, nil
 local listening = false
 local consider, refresh, advance, listen
 
-local function say(text, level) vim.notify("Org: " .. text, level or vim.log.levels.WARN) end
+local function say(text, level) messages.answer("Org: " .. text, level) end
+local function show(text, level) messages.show("Org: " .. text, level) end
 
 local function tools_kit()
   if not kit then require("straps-org.actions") end
@@ -304,7 +306,7 @@ local function open_question(rows, options)
     api.nvim_win_call(win, function() vim.cmd("normal! gg0") end)
     vim.cmd("redraw")
     draw_footer()
-    if not self.told[hid] then say(hid .. " of the question window was changed, so the text is shown again from its start") end
+    if not self.told[hid] then show(hid .. " of the question window was changed, so the text is shown again from its start") end
     self.told[hid] = true
     note_shown()
     return false
@@ -462,6 +464,8 @@ local function rows_of(view)
     rows[#rows + 1] = warning("Messages wait in the session, and the agent reads them too. They are below the text")
   end
   local text = {}
+  vim.list_extend(rows, view.warnings or {})
+  vim.list_extend(text, view.check_rows or {})
   local function add(title, lines)
     local count = #lines == 1 and "1 line" or #lines .. " lines"
     vim.list_extend(text, { { { "" } }, { { (" %s, %s:"):format(title, count), "StrapsOrgTitle" } } })
@@ -595,6 +599,8 @@ local function refusal(view, target, facts)
     return "this heading has limits, but Straps started before the guard for them was there. Load straps-org before the first session"
   end
   if view.session and sessions.running(view.session) then return "the session of this heading runs" end
+  local held = target.way == "assign" and not target.is_step and plan and plan.refusal_to_assign(view.id, view.path)
+  if held then return held end
   local other = not target.is_step and plan and plan.other_at_work(view.id, view.path)
   if other then
     return ('the session of "%s" is working, and a plan runs one step at a time. Wait for its end, or stop it there'):format(other)
@@ -664,7 +670,9 @@ local function inspect(target)
   view.adrift = target.way ~= "assign" and not record_at(outline, heading, entry.path) and property(outline, heading, "AGENT") ~= nil
   view.project = facts.project
   view.message = { ("Work on this heading of the Org file %s. Its ID is %s."):format(view.path, view.id), "" }
-  if target.added then vim.list_extend(view.message, vim.list_extend(vim.list_slice(target.added), { "" })) end
+  local added = target.added
+  if type(added) == "function" then added, view.warnings, view.check_rows = added(view) end
+  if added then vim.list_extend(view.message, vim.list_extend(vim.list_slice(added), { "" })) end
   view.text = text_for_agent(outline, heading)
   vim.list_extend(view.message, view.text)
   local known = record_at(outline, heading, entry.path)
@@ -686,7 +694,7 @@ end
 local function tell(work, text)
   if work.told[text] then return end
   work.told[text] = true
-  say(('"%s": %s'):format(work.title, text))
+  show(('"%s": %s'):format(work.title, text))
 end
 
 local function is_open(work) return records.of_session(work.session) == work.record end
@@ -1415,6 +1423,9 @@ local function ask_adrift(target, words, on_yes)
     local rows = { fact("File", view.path), fact("Agent", view.agent or "none") }
     if view.protected then rows[#rows + 1] = warning(("The path is protected (%s)"):format(view.protected)) end
     rows[#rows + 1] = warning(ADRIFT)
+    if words.keeps_done and view.heading.done and property(view.outline, view.heading, "CHECK") then
+      rows[#rows + 1] = warning(("No passed check is known. The heading keeps %s"):format(view.heading.state))
+    end
     if time then
       rows[#rows + 1] = fact("Clock", ("from %s, closed at %s"):format(date.format(started), date.format(time)))
     elseif started then
@@ -1433,7 +1444,7 @@ local function ask_adrift(target, words, on_yes)
 end
 
 local function release_adrift(target)
-  ask_adrift(target, { title = "Release", does = "Yes takes this heading back from the agent" }, function(view, time)
+  ask_adrift(target, { title = "Release", does = "Yes takes this heading back from the agent", keeps_done = true }, function(view, time)
     write_adrift(target, view, time, { { op = "set", at = view.address, revisions = view.revisions,
       properties = { { name = "AGENT", value = false }, { name = "AGENT_LAST", value = view.agent } } } })
   end)
@@ -1450,12 +1461,12 @@ local function take_up(target)
   end)
 end
 
-local function finish_assignment(work)
+local function finish_assignment(work, tell_user)
   if not is_open(work) then return end
   local leaves = next(work.active) ~= nil
   if leaves then
     local rest = plan and plan.after_end(work) or ""
-    say(('"%s": the agent still works. The heading is released when the run ends%s'):format(work.title, rest), vim.log.levels.INFO)
+    (tell_user or show)(('"%s": the agent still works. The heading is released when the run ends%s'):format(work.title, rest), vim.log.levels.INFO)
   end
   if work.record.has_ended then return end
   records.change(work.session, { has_ended = true, leaves = leaves or nil })
@@ -1534,16 +1545,20 @@ end
 
 function M.assign(ctx)
   local place = here(ctx)
-  consider({ path = place.path, address = place.address, way = "assign" })
+  consider({ path = place.path, address = place.address, way = "assign",
+    added = plan and function(view) return plan.for_assign(view.id, view.path, view.outline, view.heading) end })
 end
 
 function M.continue(ctx)
   local place = here(ctx)
   if not place.agent and not place.record then tools_kit().stop("this heading has no agent. Give it to one") end
   if not place.id then tools_kit().stop("this heading has an agent and no ID. Release it") end
+  local held = plan and plan.refusal_of(place.id, place.path)
+  if held then tools_kit().stop(held) end
   with_session(ctx, place, "agent_continue", M.continue, function(own)
+    local function added() return plan and plan.added_text(place.id, place.path, own ~= nil) end
     take_up({ path = place.path, address = place.address, way = "continue", session = own and own.session,
-      origin = own and origin_words(own, place.path), added = not own and plan and plan.added_text(place.id, place.path) or nil })
+      origin = own and origin_words(own, place.path), added = added })
   end)
 end
 
@@ -1552,7 +1567,7 @@ local function release_known(ctx, place)
   local _, foreign = lines_in(work, outline, heading, clock.now())
   local valid = vim.tbl_filter(function(each) return each.start.valid end, foreign)
   local first = valid[1] and minute_of(valid[1].start)
-  if not first or work.record.is_busy then return finish_assignment(work) end
+  if not first or work.record.is_busy then return finish_assignment(work, say) end
   ask_clock(outline, heading, function(time)
     if time then
       local target = { path = place.path, address = place.address }
@@ -1560,7 +1575,7 @@ local function release_known(ctx, place)
     else
       work.clock_left = first
     end
-    finish_assignment(work)
+    finish_assignment(work, say)
   end, first)
 end
 
@@ -1577,7 +1592,11 @@ end
 
 function M.stop(ctx)
   local work = with_work(ctx)
-  if not next(work.active) then tools_kit().stop("the agent of this heading does not run") end
+  if not next(work.active) then
+    local checks = plan and plan.is_checking(work.record.id, work.record.file)
+    tools_kit().stop("the agent of this heading does not run" .. (checks and (". Its check %s, and %svk in this file stops it"):format(
+      checks, config.options().prefix) or ""))
+  end
   work.cause = work.cause or "user"
   sessions.stop(work.session)
 end
@@ -1648,7 +1667,10 @@ end
 
 local function may_ask(session)
   if records.of_session(session) or records.is_closed(session) or not sessions.path(session) then return false end
-  if question then say("answer the open question first, and send the message again") end
+  if question then
+    local tell_user = api.nvim_get_current_buf() == session and say or show
+    tell_user("answer the open question first, and send the message again")
+  end
   return question == nil
 end
 

@@ -125,6 +125,25 @@ local function run(line, name)
   return shown
 end
 
+test("the message at the end of a run waits, and a refusal comes at once", function()
+  begin("#+begin_src sh :results silent\necho told\n#+end_src")
+  T.eq({ "show", 1 }, child.kind("ran. told", function() run(1) end))
+  T.eq({ "answer", 1 }, child.kind("no block of this file runs", function() act("run_stop", 1) end))
+end)
+
+test("the message about a run that you stop waits, and a refusal to start a second one comes at once", function()
+  begin("#+begin_src sh\nsleep 20\n#+end_src")
+  act("run_block", 1)
+  wait("return question()")
+  answer("y")
+  wait("return is_running()")
+  T.eq({ "answer", 1 }, child.kind("a block of this file runs already", function() act("run_block", 1) end))
+  T.eq({ "show", 1 }, child.kind("stopped. Its output is dropped", function()
+    act("run_stop", 1)
+    finished()
+  end))
+end)
+
 local function text()
   return child.lua([[return table.concat(vim.api.nvim_buf_get_lines(vim.fn.bufnr("a.org"), 0, -1, false), "\n")]])
 end
@@ -354,13 +373,17 @@ test("nothing else runs a block or loads its module", function()
     package.preload["straps-org." .. name], package.loaded["straps-org." .. name] = nil, nil end]])
 end)
 
-test("no tool of an agent and no function of the public API runs a block", function()
+test("no tool of an agent and no function of the public API runs a block, and only a plan runs checks", function()
   local root = vim.fs.dirname(here) .. "/lua/straps-org/"
   for name, kind in vim.fs.dir(root) do
     local body = kind == "file" and table.concat(vim.fn.readfile(root .. name), "\n") or ""
+    if name == "tutorial_text.lua" then body = body:gsub("~{run_block}~", "") end
     local names_run = false
+    body = body:gsub('key%("run_%a+"%)', "")
     for _, word in ipairs({ 'straps-org.run"', "run_block", '"run_all"', "M.run_all" }) do names_run = names_run or body:find(word, 1, true) ~= nil end
-    if names_run ~= (name == "source.lua" or name == "run.lua") then error(name) end
+    if names_run ~= (name == "source.lua" or name == "run.lua" or name == "check.lua") then error(name) end
+    local names_check = body:find('straps-org.check"', 1, true) ~= nil
+    if names_check ~= (name == "plan.lua" or name == "plan_question.lua") then error(name) end
   end
 end)
 

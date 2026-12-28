@@ -2,7 +2,7 @@ local root = vim.fs.dirname(vim.fs.dirname(vim.fs.abspath(debug.getinfo(1, "S").
 local M = {}
 
 local BOOT = [[
-local root = ...
+local root, shows_messages = ...
 vim.opt.runtimepath = vim.tbl_filter(function(path) return not path:find("orgmode", 1, true) end, vim.opt.runtimepath:get())
 vim.opt.runtimepath:prepend(root)
 vim.o.packpath = vim.env.VIMRUNTIME
@@ -10,12 +10,34 @@ vim.o.termguicolors, vim.o.laststatus, vim.o.ruler, vim.o.showcmd, vim.o.showmod
 vim.o.shortmess = vim.o.shortmess .. "I"
 vim.cmd("runtime plugin/straps-org.lua")
 _G.notices = {}
-vim.notify = function(message) table.insert(_G.notices, message) end
+local show = vim.notify
+vim.notify = function(message, level)
+  table.insert(_G.notices, message)
+  if shows_messages then show(message, level) end
+end
+local messages = require("straps-org.messages")
+_G.real_messages = vim.tbl_extend("force", {}, messages)
+if not shows_messages then
+  messages.QUIET, messages.LOOK = 0, 1
+  local warn = vim.log.levels.WARN
+  local wait, wait_once, wait_if = messages.show, messages.show_once, messages.show_if
+  function messages.answer(text, level) vim.notify(text, level or warn) end
+  function messages.show(text, level)
+    if messages.is_free() then vim.notify(text, level or warn) else wait(text, level) end
+  end
+  function messages.show_once(text)
+    if messages.is_free() then vim.notify_once(text, warn) else wait_once(text) end
+  end
+  function messages.show_if(is_true, text, level)
+    if not messages.is_free() then return wait_if(is_true, text, level) end
+    if is_true() then vim.notify(text, level or warn) end
+  end
+end
 ]]
 
 local LONGEST_WAIT = 30000
 
-function M.start(width, height)
+function M.start(width, height, shows_messages)
   local socket = vim.fn.tempname()
   local job = vim.fn.jobstart({ vim.v.progpath, "--listen", socket, "--cmd", "set background=dark nottyfast", "-u", "NONE", "-i", "NONE", "-n" },
     { pty = true, width = width or 80, height = height or 30, env = { TERM = "linux" } })
@@ -46,7 +68,7 @@ function M.start(width, height)
   function child.lua(code, ...) return request("nvim_exec_lua", code, { ... }) end
   vim.wait(LONGEST_WAIT, function() return #vim.rpcrequest(channel, "nvim_list_uis") > 0 end, 5)
   vim.wait(LONGEST_WAIT, function() return child.lua("return vim.v.vim_did_enter") == 1 end, 5)
-  child.lua(BOOT, root)
+  child.lua(BOOT, root, shows_messages)
   function child.settle()
     for _ = 1, 3 do
       if request("nvim_get_mode").blocking then return end
@@ -65,6 +87,11 @@ function M.start(width, height)
       vim.wait(50)
       error("Neovim waits after " .. keys .. ": " .. child.lua("return vim.api.nvim_exec2('messages', { output = true }).output"), 2)
     end
+  end
+  function child.type(keys, wait)
+    request("nvim_input", keys)
+    vim.wait(wait or 30)
+    return request("nvim_get_mode").mode
   end
   function child.open(text, name)
     name = name or child.lua("return vim.fn.tempname()") .. ".org"
@@ -97,6 +124,41 @@ function M.start(width, height)
     return rows
   end
   function child.notices() return child.lua("local out = _G.notices _G.notices = {} return out") end
+  function child.kind(text, run)
+    child.lua([=[
+      local text = ...
+      local messages = require("straps-org.messages")
+      local usual, notify = vim.tbl_extend("force", {}, messages), vim.notify
+      _G.kind = { count = 0 }
+      for name, real in pairs(real_messages) do messages[name] = real end
+      messages.QUIET, messages.LOOK = 300, 100
+      for _, name in ipairs({ "show", "show_once" }) do
+        messages[name] = function(message, ...)
+          if message:find(text, 1, true) then kind.first = kind.first or "show" end
+          return real_messages[name](message, ...)
+        end
+      end
+      function messages.show_if(is_true, message, ...)
+        if message:find(text, 1, true) then kind.first = kind.first or "show" end
+        return real_messages.show_if(is_true, message, ...)
+      end
+      vim.notify = function(message, ...)
+        if message:find(text, 1, true) then kind.first, kind.count = kind.first or "answer", kind.count + 1 end
+        return notify(message, ...)
+      end
+      _G.end_of_kind = function()
+        vim.wait(5000, function() return kind.count > 0 end, 5)
+        vim.wait(messages.LOOK)
+        vim.notify = notify
+        for name, each in pairs(usual) do messages[name] = each end
+        return { kind.first or "none", kind.count }
+      end
+    ]=], text)
+    local ok, problem = xpcall(run, debug.traceback)
+    local found = child.lua("return end_of_kind()")
+    if not ok then error(problem, 0) end
+    return found
+  end
   function child.stop()
     watch:stop()
     vim.fn.jobstop(job)

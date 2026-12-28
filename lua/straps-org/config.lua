@@ -384,9 +384,9 @@ local function agent_options(given, agents)
 end
 
 local RESERVED = {
-  AGENT = true, AGENT_LAST = true, ARCHIVE = true, BUDGET = true, CATEGORY = true, COOKIE_DATA = true, CUSTOM_ID = true, DEPENDS = true,
-  EFFORT = true, END = true, ID = true, LAST_REPEAT = true, MODEL = true, PROPERTIES = true, REPEAT_TO_STATE = true, TOOLS = true,
-  UNNUMBERED = true,
+  AGENT = true, AGENT_LAST = true, ARCHIVE = true, BUDGET = true, CATEGORY = true, CHECK = true, COOKIE_DATA = true, CUSTOM_ID = true,
+  DEPENDS = true, EFFORT = true, END = true, ID = true, LAST_REPEAT = true, MODEL = true, PROPERTIES = true, REPEAT_TO_STATE = true,
+  TOOLS = true, UNNUMBERED = true,
 }
 
 local function check_usage_names(names)

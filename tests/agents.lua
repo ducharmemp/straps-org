@@ -717,6 +717,18 @@ test("a heading without its agent, or with another one, is not written", functio
   end
 end)
 
+test("the message about a result that is not written waits, and a refusal comes at once", function(file)
+  running("kd1", file)
+  N.put(file, (N.get(file):gsub(":AGENT:.-\n", "")))
+  N.lua("vim.cmd('silent edit!')")
+  T.eq({ "show", 1 }, N.child.kind("the heading has lost its agent", function()
+    let_go()
+    N.idle()
+  end))
+  N.open(file, "* TODO Plain")
+  T.eq({ "answer", 1 }, N.child.kind("no agent works on this heading", function() N.act("release") end))
+end)
+
 test("a change between the question and the start asks again", function(file)
   N.open(file, "* Above\n** TODO Fix login\n:PROPERTIES:\n:ID: q1\n:END:\nText", 2)
   local function changed(from, to, now)
@@ -1470,6 +1482,56 @@ test("two messages to old sessions within one wait ask one question, and it stay
   C.child.stop()
 end)
 
+test("the message about the open question is an answer in the session, and one of the plugin elsewhere", function()
+  local A = begin()
+  A.open("org/two.org", "* TODO One\n:PROPERTIES:\n:ID: two1\n:END:\n* TODO Two\n:PROPERTIES:\n:ID: two2\n:END:")
+  queue({ hold(), hold() }, A)
+  local transcripts = {}
+  for number, id in ipairs({ "two1", "two2" }) do
+    A.child.at(A.lua("return vim.fn.search('^:ID: ' .. ..., 'nw') - 2", id))
+    A.act("assign")
+    A.yes()
+    T.eq(true, A.lua("local count = ... return vim.wait(1500, function() return vim.tbl_count(held) == count end, 5)", number))
+    transcripts[number] = A.lua("return sessions.path(agents.of(...).session)", id)
+  end
+  pcall(A.lua, "vim.uv.kill(vim.fn.getpid(), 'sigkill')")
+  local C = begin(A.folder)
+  C.open("org/two.org")
+  C.lua([=[
+    _G.pair = vim.tbl_map(function(path) return state.open_session_file(path) end, ...)
+    _G.kinds = {}
+    local messages = require("straps-org.messages")
+    for _, kind in ipairs({ "answer", "show" }) do
+      local usual = messages[kind]
+      messages[kind] = function(text, ...)
+        if text:find("answer the open question first", 1, true) then table.insert(kinds, kind) end
+        return usual(text, ...)
+      end
+    end
+    _G.send = function(session)
+      state.ensure_trailing_user(session)
+      state.seed_user(session, "my message")
+      loop.start(session)
+      vim.wait(1000)
+    end
+    send(pair[1])
+  ]=], transcripts)
+  C.ready()
+  C.lua("send(pair[2])")
+  T.eq({ "show" }, C.lua("return kinds"))
+  C.lua([=[
+    vim.o.eventignore = "all"
+    vim.api.nvim_open_win(pair[2], true, { split = "right", win = vim.fn.win_getid(1) })
+    vim.o.eventignore = ""
+    send(pair[2])
+  ]=])
+  T.eq(true, C.lua("return vim.api.nvim_get_current_buf() == pair[2]"))
+  T.eq({ "show", "answer" }, C.lua("return kinds"))
+  T.eq(true, C.question():find("One", 1, true) ~= nil)
+  C.key("n")
+  C.child.stop()
+end)
+
 test("after a restart a message to the old session asks before it is sent", function(file)
   local A = begin()
   A.open(file, "* TODO Fix login\n:PROPERTIES:\n:ID: z1\n:TOOLS: read\n:BUDGET: 500\n:END:\nText")
@@ -1496,6 +1558,7 @@ test("after a restart a message to the old session asks before it is sent", func
   C.lua(SEND)
   C.key("c")
   C.child.settle()
+  C.child.keys("<End>")
   T.eq("2026-12-26 Sat 11:00", C.child.text())
   C.child.keys("<C-u>")
   C.child.keys("11:40<CR>")
@@ -1512,7 +1575,6 @@ test("after a restart a message to the old session asks before it is sent", func
   C.lua(SEND)
   C.key("c")
   C.child.settle()
-  C.child.keys("<C-u>")
   C.child.keys("10:40<CR>")
   C.ready()
   T.eq(true, vim.startswith(C.question(), " Yes closes the clock. A second question then shows what is sent\n"))
@@ -2376,7 +2438,9 @@ test("a release and a done state during a run are marked in the record, and say 
     T.eq(false, N.lua("return agents.of(...).leaves", id))
     N.lua("_G.sent = 0 vim.api.nvim_create_autocmd('User', { pattern = 'StrapsOrgAgent', callback = function() if (agents.of('" .. id .. "') or {}).leaves then sent = sent + 1 end end })")
     N.child.notices()
+    N.lua("_G.messages = require('straps-org.messages') _G.answers = 0 _G.usual = messages.answer messages.answer = function(...) answers = answers + 1 return usual(...) end")
     N.lua(how .. " vim.wait(100)")
+    T.eq({ how, number == 1 and 1 or 0 }, { how, N.lua("messages.answer = usual return answers") })
     T.eq({ how, true, true }, { how, N.lua("return { agents.of(...).leaves, sent > 0 }", id)[1], N.lua("return sent > 0") })
     N.saw("the agent still works. The heading is released when the run ends")
     let_go()
@@ -4528,8 +4592,9 @@ test("stop, allow, deny and release find the agent after its heading moved to an
         N.act("assign")
         N.saw("an agent works on this heading already")
         N.act("stop")
-        T.eq({ label, {} }, { label, N.child.notices() })
         T.eq({ label, true }, { label, N.lua("local id = ... return vim.wait(1500, function() return not loop.running(agents.of(id).session) end, 5)", id) })
+        if state == "unsaved" then N.saw("the edit is only in its buffer") end
+        T.eq({ label, {} }, { label, N.child.notices() })
         if state == "unsaved" then N.lua("vim.cmd('silent wall')") end
         N.idle()
         N.lua("vim.api.nvim_win_set_cursor(0, { vim.fn.search('^\\\\* TODO Fix login', 'cnw'), 0 })")

@@ -1,8 +1,10 @@
 local address = require("straps-org.address")
 local index = require("straps-org.index")
 local jump = require("straps-org.jump")
+local messages = require("straps-org.messages")
 local pick = require("straps-org.pick")
 local targets = require("straps-org.targets")
+local tutorial = require("straps-org.tutorial")
 
 local M = {}
 local MOST_RECENT = 5
@@ -18,9 +20,11 @@ function M.remember(item)
   M.recent[MOST_RECENT + 1] = nil
 end
 
-function M.choose(title, keep, on_target, on_cancel)
+function M.choose(title, keep, on_target, on_cancel, from)
   local items, unread = targets.all({ files = true, keep = keep })
-  if unread then vim.notify("Org: " .. unread, vim.log.levels.WARN) end
+  if unread then messages.answer("Org: " .. unread) end
+  local own, inside = tutorial.file(), tutorial.holds(from)
+  items = vim.tbl_filter(function(item) return (item.path == own) == inside end, items)
   local rank = {}
   for position, key in ipairs(M.recent) do rank[key] = position end
   local first, rest = {}, {}
@@ -32,7 +36,7 @@ function M.choose(title, keep, on_target, on_cancel)
   items = vim.tbl_map(function(each) return each[2] end, first)
   vim.list_extend(items, rest)
   pick.open({ title = title, items = items, on_cancel = on_cancel }, function(item)
-    M.remember(item)
+    if not inside then M.remember(item) end
     local title = item.heading and address.title(item.heading)
     on_target({ path = item.path, address = item.heading and item.address(), level = item.heading and item.heading.level,
       titles = item.heading and address.path(item.heading),
@@ -75,7 +79,7 @@ function M.define(kit)
         local now, problem = held.now("refile")
         move(now or kit.stop(problem), chosen)
       end)
-    end, held.drop)
+    end, held.drop, path)
   end)
 
   kit.define("find", { "f" }, "find a heading", function()

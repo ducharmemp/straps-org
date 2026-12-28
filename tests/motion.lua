@@ -124,9 +124,12 @@ test("an effect sends no event of a window or a buffer", function()
   open(nil, 1)
   child.lua([=[
     _G.events, _G.own = {}, vim.api.nvim_get_current_buf()
+    local function is_the_change(event)
+      return event.event == "OptionSet" and event.match == "modified" and vim.api.nvim_get_current_buf() == own
+    end
     _G.spy = vim.api.nvim_create_autocmd({ "BufNew", "BufAdd", "BufUnload", "BufDelete", "BufWipeout", "BufHidden", "WinNew", "WinClosed", "WinEnter",
       "OptionSet", "WinResized", "WinScrolled" }, { callback = function(event)
-        if event.match ~= "undolevels" then events[#events + 1] = event.event .. " " .. event.match end
+        if event.match ~= "undolevels" and not is_the_change(event) then events[#events + 1] = event.event .. " " .. event.match end
       end })
   ]=])
   T.eq(true, #play(",t") > 0)
@@ -500,21 +503,17 @@ test("one timer, twice a second while an agent works", function()
   agents(RUNNING)
   child.lua("motion.setup() require('straps-org.records').change(101, { phase = 'running' })")
   vim.wait(600)
-  local count = child.lua([=[
-    local made, new = 0, vim.uv.new_timer
-    vim.uv.new_timer = function() made = made + 1 return new() end
-    vim.wait(1000)
-    vim.uv.new_timer = new
-    return made
-  ]=])
+  local function timers(time)
+    child.lua([=[
+      _G.late, _G.new_timer = {}, vim.uv.new_timer
+      vim.uv.new_timer = function() late[#late + 1] = math.floor(vim.uv.hrtime() / 1e6 % 500 / 400) return new_timer() end
+    ]=])
+    vim.wait(time)
+    return child.lua("vim.uv.new_timer = new_timer return late")
+  end
+  local count = #timers(1000)
   T.eq({ true, count }, { count >= 1 and count <= 4, count })
-  T.eq({ 0, 0, 0, 0 }, child.lua([=[
-    local late, now, new = {}, vim.uv.hrtime, vim.uv.new_timer
-    vim.uv.new_timer = function() late[#late + 1] = math.floor(now() / 1e6 % 500 / 400) return new() end
-    vim.wait(2250)
-    vim.uv.new_timer = new
-    return vim.list_slice(late, 1, 4)
-  ]=]))
+  T.eq({ 0, 0, 0, 0 }, vim.list_slice(timers(2250), 1, 4))
   child.keys("zc")
   figures(1)
   T.eq({ 1, true }, child.lua("return { #floats(), motion.is_moving() }"))
@@ -1228,17 +1227,12 @@ test("redraws of others start no timer while the agent is off the screen", funct
   child.lua("motion.setup() vim.cmd('redraw')")
   child.keys("G")
   vim.wait(900)
-  T.eq({ 0, 0 }, child.lua([[
-    local made, new = 0, vim.uv.new_timer
-    vim.uv.new_timer = function() made = made + 1 return new() end
-    for _ = 1, 20 do
-      vim.api.nvim__redraw({ win = 0, valid = false, flush = true })
-      vim.uv.sleep(5)
-      vim.wait(20)
-    end
-    vim.uv.new_timer = new
-    return { made, #floats() }
-  ]]))
+  child.lua("_G.made, _G.new_timer = 0, vim.uv.new_timer vim.uv.new_timer = function() made = made + 1 return new_timer() end")
+  for _ = 1, 20 do
+    child.lua("vim.api.nvim__redraw({ win = 0, valid = false, flush = true }) vim.uv.sleep(5)")
+    vim.wait(20)
+  end
+  T.eq({ 0, 0 }, child.lua("vim.uv.new_timer = new_timer return { made, #floats() }"))
   child.keys("gg")
   figures(1)
 end)

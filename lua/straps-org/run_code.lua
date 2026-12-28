@@ -529,6 +529,7 @@ end
 local function made_folder(item, name)
   local stat = vim.uv.fs_stat(name)
   if stat and stat.type == "directory" then return end
+  item.missing_folder = name
   if stat or item.block.headers.mkdirp ~= "yes" and item.block.headers.mkdirp ~= "t" then
     refuse("the folder %s does not exist. Add :mkdirp yes to make it", name)
   end

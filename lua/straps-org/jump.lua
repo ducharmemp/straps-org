@@ -1,4 +1,5 @@
 local address = require("straps-org.address")
+local messages = require("straps-org.messages")
 local paths = require("straps-org.paths")
 
 local M = {}
@@ -28,7 +29,7 @@ function M.open(path)
   local ok, err
   if held then ok, err = pcall(vim.cmd.buffer, held) else ok, err = pcall(vim.cmd.edit, { args = { path }, magic = { file = false } }) end
   if ok then return true end
-  vim.notify("Org: " .. tostring(err), vim.log.levels.WARN)
+  messages.answer("Org: " .. tostring(err))
   return false
 end
 
@@ -39,7 +40,7 @@ function M.go(place)
   if not row then
     local found, heading = address.find(require("straps-org.draw").parsed(0).outline, place)
     if not found then
-      vim.notify("Org: the heading changed meanwhile: " .. heading.message, vim.log.levels.WARN)
+      messages.answer("Org: the heading changed meanwhile: " .. heading.message)
       return false
     end
     row, col = heading.row, heading.columns.title[1]

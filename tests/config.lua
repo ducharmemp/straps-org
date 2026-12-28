@@ -227,6 +227,7 @@ T.test("the options for agents are checked", function()
     { { usage_properties = { "A", "B", "C+" } }, "usage_properties: each name is one word of letters, digits, _ and -" },
     { { usage_properties = { "A", "B", "tools" } }, "usage_properties: tools has another meaning" },
     { { usage_properties = { "ID", "A", "B" } }, "usage_properties: ID has another meaning" },
+    { { usage_properties = { "A", "B", "CHECK" } }, "usage_properties: CHECK has another meaning" },
     { { usage_properties = { "A", "B", "C", "AGENT" } }, "usage_properties: AGENT has another meaning" },
     { { usage_properties = { "A", "Archive_Time", "B" } }, "usage_properties: Archive_Time has another meaning" },
     { { usage_properties = { "A", "EXPORT_X", "B" } }, "usage_properties: EXPORT_X has another meaning" },

@@ -23,6 +23,8 @@ local function sandbox(body)
   if not ok then error(err, 0) end
 end
 
+vim.opt.runtimepath:append(vim.env.STRAPS or vim.fs.joinpath(vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(vim.fs.abspath(arg[0])))), "straps"))
+
 local NAME = "straps.protected_paths"
 local function with_straps(module, body)
   local loaded, preload = package.loaded[NAME], package.preload[NAME]

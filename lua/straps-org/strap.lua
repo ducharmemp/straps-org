@@ -152,6 +152,7 @@ local function plan_text(plan, room)
   if display(whole) <= room then return whole end
   local left = room - display(plan.front .. plan.back)
   if plan.title ~= "" and left >= SHORTEST_TITLE then return plan.front .. cinch.clipped(plan.title, left) .. plan.back end
+  for _, form in ipairs(plan.shorter or {}) do if display(form) <= room then return form end end
   return display(plan.short) > room and plan.least or plan.short
 end
 
@@ -268,11 +269,11 @@ function M.places(facts, sign, group, at)
     is_running = now ~= nil and now.phase == "running" }
 end
 
-function M.on_screen(win, row, places)
+function M.on_screen(win, row, places, rail)
   local info, first = vim.fn.getwininfo(win)[1], vim.fn.screenpos(win, row + 1, 1).row
   local view = vim.api.nvim_win_call(win, vim.fn.winsaveview)
   if first == 0 or view.leftcol > 0 or view.skipcol > 0 and view.topline == row + 1 then return nil end
-  local bottom, left = info.winrow + info.winbar + info.height - 1, info.wincol + info.textoff
+  local bottom, left = info.winrow + info.winbar + info.height - 1, info.wincol + (rail or info.textoff)
   local out = { is_running = places.is_running }
   for _, name in ipairs({ "sign", "strap" }) do
     local part = places[name]

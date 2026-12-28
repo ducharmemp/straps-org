@@ -6,6 +6,7 @@ local decorate = require("straps-org.decorate")
 local index = require("straps-org.index")
 local inline = require("straps-org.inline")
 local links = require("straps-org.links")
+local messages = require("straps-org.messages")
 local parse = require("straps-org.parse")
 local paths = require("straps-org.paths")
 local query = require("straps-org.query")
@@ -20,7 +21,7 @@ local INVALID = -32602
 local function fail(message) error({ message = message }, 0) end
 
 local function fail_aloud(message)
-  vim.notify("Org: " .. message, vim.log.levels.WARN)
+  messages.answer("Org: " .. message)
   fail(message)
 end
 
@@ -503,8 +504,8 @@ local function rename(entry, row, name)
   end
   local out = {}
   for path, edits in pairs(changes) do out[vim.uri_from_fname(path)] = edits end
-  if left > 0 then vim.notify(("Org: %d %s to the old name and could not be changed"):format(left, left == 1 and "link still leads"
-    or "links still lead"), vim.log.levels.WARN) end
+  if left > 0 then messages.answer(("Org: %d %s to the old name and could not be changed"):format(left, left == 1 and "link still leads"
+    or "links still lead")) end
   return { changes = out }
 end
 

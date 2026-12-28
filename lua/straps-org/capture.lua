@@ -12,6 +12,7 @@ local index = require("straps-org.index")
 local jump = require("straps-org.jump")
 local look = require("straps-org.look")
 local marks = require("straps-org.marks")
+local messages = require("straps-org.messages")
 local parse = require("straps-org.parse")
 local paths = require("straps-org.paths")
 local refile = require("straps-org.refile")
@@ -19,13 +20,14 @@ local structure = require("straps-org.structure")
 local targets = require("straps-org.targets")
 local texts = require("straps-org.text")
 local templates = require("straps-org.templates")
+local tutorial = require("straps-org.tutorial")
 
 local M = {}
 local api, fn = vim.api, vim.fn
 
 local open, last, folder, count = {}, nil, nil, 0
 
-local function say(message, level) vim.notify("Org: " .. message, level or vim.log.levels.WARN) end
+local function say(message, level) messages.answer("Org: " .. message, level) end
 
 local Cancelled = {}
 
@@ -219,7 +221,7 @@ local function notes_file()
     if path and path:find("%.org$") then return path end
     if path and not path:find("[*?]") then return vim.fs.joinpath(path, "notes.org") end
   end
-  error({ message = "there is no file for new notes. Set notes or files in the setup of straps-org" }, 0)
+  error({ message = "there is no file for new notes. Set notes or files in the setup" }, 0)
 end
 
 local function called(value, job)
@@ -247,7 +249,7 @@ local function target_of(template, job)
   local heading = called(template.heading, job)
   if heading ~= nil and type(heading) ~= "string" and not (vim.islist(heading) and #heading > 0
     and vim.iter(heading):all(function(each) return type(each) == "string" end)) then
-    error({ message = "the function heading of the template did not return a title or a list of titles" }, 0)
+    error({ message = "the function heading of the template did not return a title or titles" }, 0)
   end
   local tree = template.datetree == true and {} or template.datetree or nil
   return { path = paths.resolve(path) or path, heading = type(heading) == "string" and { heading } or heading,
@@ -438,15 +440,15 @@ local function without_heading(text, path)
   local literal = structure.literal_rows(text)
   for row, line in ipairs(text) do
     if not literal[row] and line:find("^%*+ ") then
-      return "text before the first heading cannot be kept. Start the note with a heading"
+      return "text above the first heading cannot be kept. Move it below"
     end
   end
   local wrapped = parse.outline(vim.list_extend({ "* x" }, text), config.for_lines({}, path))
   local section = parse.section(wrapped, wrapped.headings[1])
   if section.planning_row or section.properties_row then
-    return "dates and properties at the start need a heading. Start the note with a heading"
+    return "dates and properties need a heading. Start with a heading"
   end
-  if next((structure.bookkeeping(section))) then return "a CLOCK line or a log needs a heading. Start the note with a heading" end
+  if next((structure.bookkeeping(section))) then return "a CLOCK line or a log needs a heading. Start with a heading" end
 end
 
 local function level_with_first(text)
@@ -550,9 +552,11 @@ function M.is_open(buf) return open[buf] ~= nil end
 
 function M.target_path(buf) return buf and open[buf] and open[buf].target.path or nil end
 
+M.file_of = M.target_path
+
 local function has_open_block(buf)
   if not require("straps-org.source").unwritten(buf) then return false end
-  say("a block of this note is open with changes. Write or drop them first")
+  say("an open block of this note has changes. Write or drop it first")
   return true
 end
 
@@ -586,7 +590,7 @@ function M.move(buf)
     if problem then return say(problem) end
     M.finish(buf, { path = chosen.path, titles = chosen.titles, address = heading and address.of(entry.outline, heading),
       name = chosen.name })
-  end, done)
+  end, done, open[buf] and open[buf].target.path)
 end
 
 local function open_window(buf)
@@ -620,7 +624,7 @@ local function hidden(buf)
   state.opened = vim.tbl_filter(function(time) return now - time < 2000 end, state.opened or {})
   if #state.opened >= 3 then
     state.left_hidden, vim.bo[buf].buflisted = true, true
-    return say(("something closes the window of the note again and again. :sbuffer %d shows the note"):format(buf))
+    return messages.show(("Org: something closes the window of the note again and again. :sbuffer %d shows the note"):format(buf))
   end
   table.insert(state.opened, now)
   open_window(buf)
@@ -651,7 +655,7 @@ local function show(template, target, text, cursor, changed)
     if not state or state.kept or state.choosing or has_open_block(buf) then return end
     if event.match ~= path or event.event == "FileWriteCmd" then
       if api.nvim_buf_get_name(buf) ~= path then api.nvim_buf_set_name(buf, path) end
-      return say("nothing was written. Use :w without a name or lines to keep the note")
+      return say("nothing was written. A plain :w keeps the note")
     end
     if api.nvim_get_current_buf() == buf and api.nvim_get_mode().mode:find("^[iR]") then
       return say("the note is not kept while you type. C-c C-c keeps it")
@@ -688,7 +692,10 @@ local function show(template, target, text, cursor, changed)
   end })
   vim.bo[buf].filetype = "org"
   require("straps-org.view").attach(buf)
-  local function map(modes, key, run, about) vim.keymap.set(modes, key, run, { buffer = buf, desc = "Org: " .. about, nowait = true }) end
+  local function map(modes, key, run, about)
+    local options = { buffer = buf, desc = "Org: " .. about, nowait = true }
+    vim.keymap.set(modes, key, function() require("straps-org.actions").guard(run) end, options)
+  end
   map({ "n", "i" }, "<C-c><C-c>", function() M.finish(buf) end, "keep the note")
   map({ "n", "i" }, "<C-c><C-r>", function() M.move(buf) end, "keep the note below another heading")
   map({ "n", "i" }, "<C-c><C-k>", function() M.cancel(buf) end, "drop the note")
@@ -703,7 +710,7 @@ local function add_properties(text, cursor, properties)
   if #properties == 0 then return text, cursor end
   local from = text:match("^%s*()%*+ ")
   if not from or from > 1 and text:sub(from - 1, from - 1) ~= "\n" then
-    error({ message = "a property is asked for, but the template does not start with a heading" }, 0)
+    error({ message = "the template asks for a property but does not start with a heading" }, 0)
   end
   local lines = { ":PROPERTIES:" }
   for _, each in ipairs(properties) do lines[#lines + 1] = (":%s: %s"):format(each.name, each.value) end
@@ -766,7 +773,8 @@ end
 function M.start(keys, options)
   options = options or {}
   options.origin = options.origin or M.origin(options.selection)
-  local all = config.options().capture
+  local in_tutorial = tutorial.is_here()
+  local all = in_tutorial and tutorial.templates() or config.options().capture
   if fn.getcmdwintype() ~= "" then return say("close the command-line window first") end
   if not keys then
     local list, groups = {}, {}
@@ -776,7 +784,9 @@ function M.start(keys, options)
     keys = require("straps-org.menu").read(nil, list, "Capture", groups)
     if not keys then return end
   end
-  if not all[keys] or not all[keys].template then return say("there is no template " .. tostring(keys)) end
+  if not all[keys] or not all[keys].template then
+    return say(("there is no template %s%s"):format(tostring(keys), in_tutorial and " in the tutorial. It has only the template t" or ""))
+  end
   begin(all[keys], options)
 end
 
