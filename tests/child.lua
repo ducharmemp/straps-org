@@ -40,8 +40,11 @@ local LONGEST_WAIT = 30000
 
 function M.start(width, height, shows_messages)
   local socket = vim.fn.tempname()
+  local output
   local job = vim.fn.jobstart({ vim.v.progpath, "--listen", socket, "--cmd", "set background=dark nottyfast", "-u", "NONE", "-i", "NONE", "-n" },
-    { pty = true, width = width or 80, height = height or 30, env = { TERM = "linux" } })
+    { pty = true, width = width or 80, height = height or 30, env = { TERM = "linux" }, on_stdout = function(_, data)
+      if output then output[#output + 1] = table.concat(data, "\n") end
+    end })
   local channel
   assert(vim.wait(LONGEST_WAIT, function()
     local ok, id = pcall(vim.fn.sockconnect, "pipe", socket, { rpc = true })
@@ -106,6 +109,12 @@ function M.start(width, height, shows_messages)
     child.settle()
     return name
   end
+  function child.output()
+    local text = table.concat(output or {})
+    output = {}
+    return text
+  end
+  function child.is_blocked() return vim.rpcrequest(channel, "nvim_get_mode").blocking end
   function child.lines() return child.lua("return vim.api.nvim_buf_get_lines(0, 0, -1, false)") end
   function child.text() return table.concat(child.lines(), "\n") end
   function child.cursor() return child.lua("return vim.api.nvim_win_get_cursor(0)") end

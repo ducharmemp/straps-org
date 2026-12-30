@@ -10,6 +10,7 @@ local parse = require("straps-org.parse")
 local paths = require("straps-org.paths")
 local pick = require("straps-org.pick")
 local targets = require("straps-org.targets")
+local uris = require("straps-org.uri")
 
 local M = {}
 local api, fn = vim.api, vim.fn
@@ -139,7 +140,7 @@ local function open_outside(path)
   if not stat then return say(path .. " does not exist") end
   if stat.type ~= "file" and stat.type ~= "directory" then return say(path .. " is not a file") end
   if runs(real) and fn.confirm(("%s is a program. Open it?"):format(real), "&Yes\n&No", 2) ~= 1 then return end
-  outside(real:find("[$~%%]") and vim.uri_from_fname(real) or real)
+  outside(real:find("[$~%%]") and uris.from_fname(real) or real)
 end
 
 local function open_file(name, target, here, how)

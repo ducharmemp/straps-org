@@ -43,6 +43,32 @@ function M.key(name) return config.options().prefix .. require("straps-org.actio
 
 function M.has_check(outline, heading) return check.name(outline, heading) ~= nil end
 
+local function is_set_aside(heading)
+  while heading do
+    if heading.commented or vim.list_contains(heading.tags, "ARCHIVE") then return true end
+    heading = heading.parent
+  end
+  return false
+end
+
+function M.check_below(outline, heading)
+  if vim.list_contains(outline.settings.filetags, "ARCHIVE") then return nil end
+  local found = vim.tbl_filter(function(each)
+    return each.row > heading.row and each.row < heading.subtree_end and each.state ~= nil and not each.done
+      and M.has_check(outline, each) and not is_set_aside(each)
+  end, outline.headings)
+  if #found == 0 then return nil end
+  local here = depends.set(outline, heading)
+  local other = vim.iter(found):find(function(each) return not vim.list_contains(here, each) end)
+  local title = ('"%s"'):format(M.title(other or found[1]))
+  local more = #found > 1 and (" and %d more below"):format(#found - 1) or ""
+  local key = M.key("agent_plan")
+  return ("CHECK of %s%s counts only in a plan. "):format(title, more)
+    .. (not other and ("Press %s at this heading in its file"):format(key)
+      or vim.list_contains(depends.set(outline, other), other) and ("Go to %s in its file and press %s"):format(title, key)
+      or ("No plan has %s, because only the headings below it are linked with DEPENDS"):format(title))
+end
+
 function M.proof(held, id, heading)
   local proof = held and held.proofs[id]
   return proof and (not heading or heading.state == proof.state) and proof or nil
@@ -428,7 +454,12 @@ local function headings_of(request, armed)
   tell_wrong_depends(entry, armed)
   local list = request.of_armed and {} or find_headings(request, armed, entry)
   if #list > 0 then return entry, list end
-  if not armed then refuse("no heading here has DEPENDS or CHECK" .. where_misplaced(request, entry)) end
+  if not armed then
+    local ok, heading = false, nil
+    if request.address then ok, heading = address.find(entry.outline, request.address) end
+    refuse(ok and heading and M.check_below(entry.outline, heading)
+      or "no heading here has DEPENDS or CHECK" .. where_misplaced(request, entry))
+  end
   entry = index.read(armed.path)
   if not entry then refuse(missing_words(armed.path)) end
   request.of_armed = true

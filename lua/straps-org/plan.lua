@@ -1293,20 +1293,22 @@ local AFTER_ASSIGN = {
 
 local function for_assign(id, path, outline, heading)
   local step = current_at(id, path)
+  local below = question.check_below(outline, heading)
+  local warnings = below and { steps.warning(below) } or {}
   if not step then
-    if not question.has_check(outline, heading) then return nil end
+    if not question.has_check(outline, heading) then return nil, warnings end
     local set = depends.set(outline, heading)
     local is_alone = #set == 1 and set[1] == heading and not heading.done
     local how = is_alone and (". %s starts this heading as one"):format(question.key("agent_plan")) or ""
-    return nil, { steps.warning("CHECK counts only in a plan" .. how) }
+    return nil, vim.list_extend({ steps.warning("CHECK counts only in a plan" .. how) }, warnings)
   end
   local after = after_done(step)
-  if after == "goes on" then return nil end
+  if after == "goes on" then return nil, warnings end
   local shows = question.key("agent_plan")
-  if after ~= "check" then return nil, { steps.warning(AFTER_ASSIGN[after]:format(shows, shows)) } end
+  if after ~= "check" then return nil, vim.list_extend({ steps.warning(AFTER_ASSIGN[after]:format(shows, shows)) }, warnings) end
   local text = { { { "" } }, { { " The plan goes on with this agent, and its check runs after DONE:", "StrapsOrgTitle" } } }
   vim.list_extend(text, step.check.warnings or {})
-  return added_text(id, path, false, after), {}, vim.list_extend(text, check.rows(step.check))
+  return added_text(id, path, false, after), warnings, vim.list_extend(text, check.rows(step.check))
 end
 
 local function refusal_of(id, path)

@@ -1147,9 +1147,11 @@ test("a loaded buffer whose file was deleted keeps its text", function()
     vim.cmd("edit " .. path)
     vim.uv.fs_unlink(path)
     local ok, reason = pcall(share.reopen, { name = name }, session("One"))
-    return { ok, tostring(reason), vim.api.nvim_buf_get_lines(0, 0, -1, false), vim.uv.fs_stat(path) == nil, vim.api.nvim_get_mode().blocking }
+    return { ok, tostring(reason), vim.api.nvim_buf_get_lines(0, 0, -1, false), vim.uv.fs_stat(path) == nil }
   ]=])
-  T.eq({ false, { "* Mine" }, true, false }, { out[1], out[3], out[4], out[5] })
+  vim.wait(100)
+  local mode = vim.rpcrequest(child.channel, "nvim_get_mode")
+  T.eq({ false, { "* Mine" }, true, false }, { out[1], out[3], out[4], mode.blocking or mode.mode:find("^r") ~= nil })
   if not out[2]:find("Ask the user to save or close that buffer", 1, true) then error(out[2]) end
 end)
 

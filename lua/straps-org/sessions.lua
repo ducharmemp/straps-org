@@ -75,6 +75,17 @@ function M.tool_category(name)
   return known and type(category) == "string" and category or nil
 end
 
+function M.tool_names()
+  local ok, registry = pcall(require, "straps.registry")
+  local out = {}
+  for _, name in ipairs(ok and registry.names("tool") or {}) do
+    name = name:gsub("^tool%.", "")
+    local category = M.tool_category(name)
+    if category then out[#out + 1] = { name = name, category = category } end
+  end
+  return out
+end
+
 function M.parent(session)
   local above = connected and straps("registry").scope_parent(session) or nil
   parents[session] = above or parents[session]

@@ -160,7 +160,8 @@ test("agenda keys work after a pause between them", function()
     local before = { child.text(), child.cursor() }
     child.lua("vim.o.timeoutlen = ...", pauses and 20 or 1000)
     for key in pressed:gmatch(pauses and "." or ".+") do child.type(key, pauses and 80 or 30) end
-    local is_waiting = vim.rpcrequest(child.channel, "nvim_get_mode").blocking
+    local waiting_mode = vim.rpcrequest(child.channel, "nvim_get_mode")
+    local is_waiting = waiting_mode.blocking or waiting_mode.mode:find("^r") ~= nil
     if is_waiting then child.type("<Esc>") end
     child.lua("vim.o.timeoutlen = 1000")
     settle()
@@ -940,6 +941,31 @@ test("no line is wider than the window at any width", function()
       return out - vim.api.nvim_win_get_width(win)]])
     T.eq({ width, true }, { width, widest <= 0 or widest })
   end
+end)
+
+test("a done heading names its last agent if there is room", function()
+  local function row(title, width)
+    child.lua("vim.o.columns = ...", width)
+    start({ ["a.org"] = { "* DONE " .. title, ":PROPERTIES:", ":AGENT_LAST: Rent 3nhf", ":END:" } })
+    keys(":Org search Rent<CR>")
+    return vim.iter(child.lines()):find(function(line) return line:find("Rent", 1, true) and line:find("done", 1, true) end)
+  end
+  T.eq(true, row("Rent", 100):find("last agent 3nhf", 1, true) ~= nil)
+  T.eq(nil, row("Rent " .. ("word "):rep(12), 80):find("last agent", 1, true))
+  local function with_steps(width)
+    child.lua("vim.o.columns = ...", width)
+    start({ ["a.org"] = { "* DONE Rent", ":PROPERTIES:", ":AGENT_LAST: Rent 3nhf", ":END:", "** DONE a", "** DONE b", "** DONE c", "** DONE d" } })
+    keys(":Org search Rent<CR>")
+    local line = vim.iter(child.lines()):find(function(each) return each:find("Rent", 1, true) and each:find("done", 1, true) end)
+    return { select(2, line:gsub("╪", "")), line:find("last agent", 1, true) ~= nil }
+  end
+  local seen = {}
+  for width = 45, 90 do
+    local found = with_steps(width)
+    if found[2] then T.eq({ width, 5 }, { width, found[1] }) end
+    seen[tostring(found[2])] = true
+  end
+  T.eq({ ["true"] = true, ["false"] = true }, seen)
 end)
 
 child.stop()

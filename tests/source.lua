@@ -321,8 +321,9 @@ test("a note is never lost through one of its blocks", function()
   child.keys("ggjj")
   child.keys(",'")
   child.keys("ccTYPED<Esc>:wqa<CR>")
-  T.eq({ 1, true }, { #vim.tbl_filter(function(each) return each end, child.lua("return vim.tbl_map(function(buf) return vim.b[buf].straps_org_capture and vim.bo[buf].modified or false end, vim.api.nvim_list_bufs())")),
-    child.lua("return vim.api.nvim_get_mode().blocking == false") })
+  local mode = vim.rpcrequest(child.channel, "nvim_get_mode")
+  T.eq({ 1, false }, { #vim.tbl_filter(function(each) return each end, child.lua("return vim.tbl_map(function(buf) return vim.b[buf].straps_org_capture and vim.bo[buf].modified or false end, vim.api.nvim_list_bufs())")),
+    mode.blocking or mode.mode:find("^r") ~= nil })
   T.eq({ "Org: the block is in its note now. Keep the note with C-c C-c, or use :wqa again" }, child.notices())
   child.keys("<C-c><C-c>")
   child.lua("for _, win in ipairs(vim.api.nvim_list_wins()) do if vim.b[vim.api.nvim_win_get_buf(win)].straps_org_capture then vim.api.nvim_set_current_win(win) end end")

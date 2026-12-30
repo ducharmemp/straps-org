@@ -172,7 +172,7 @@ make test
 #+end_src
 ```
 
-When the agent has set DONE, the plan runs this block, and the next step starts only if it ends with exit code 0. The question shows the whole text of the check first. After your yes, the check runs without another question and with your rights, and `TOOLS` does not limit it. A guard of Straps can still refuse the check or ask about it. Your yes also answers an objection of straps-classifier to this exact text, except about a text that names a control of the editor or of the classifier. A passed check says only what its command tests: an agent that may edit files can change the tests that the block calls. See `:help straps-org-plans` and `:help straps-org-plan-checks`.
+When the agent has set DONE, the plan runs this block, and the next step starts only if it ends with exit code 0. The question shows the whole text of the check first. After your yes, the check runs without another question and with your rights, and `TOOLS` does not limit it. A guard of Straps can still refuse the check or ask about it. Your yes also answers an objection of straps-classifier to this exact text. The classifier still asks about a text that names a control of the editor or of the classifier, and about a text that it could not finish checking. A passed check says only what its command tests: an agent that may edit files can change the tests that the block calls. See `:help straps-org-plans` and `:help straps-org-plan-checks`.
 
 ## Scheduled tasks
 

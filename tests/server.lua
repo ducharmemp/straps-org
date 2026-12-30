@@ -10,7 +10,7 @@ local FILES = {
 local function ask(method, row, col, more)
   return child.lua([[
     local method, row, col, more = ...
-    local params = vim.tbl_extend("force", { textDocument = { uri = vim.uri_from_bufnr(0) }, position = { line = row, character = col } }, more or {})
+    local params = vim.tbl_extend("force", { textDocument = { uri = require("straps-org.uri").from_buf(0) }, position = { line = row, character = col } }, more or {})
     local client = vim.lsp.get_clients({ bufnr = 0, name = "straps-org" })[1]
     local answer = client:request_sync(method, params, 2000, 0)
     return { answer.result, answer.err and answer.err.message or false }

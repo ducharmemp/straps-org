@@ -168,9 +168,9 @@ Press ~{next_exercise}~ and then ~zt~.
 Limits are properties of a heading. =TOOLS= names the tools that its
 agent may use. =BUDGET= is the number of tokens after which it stops.
 
-1. At the heading, press ~{property}~, type ~TOOLS org_read org_update~
-   and press ~<CR>~.
-2. Press ~{property}~, type ~BUDGET 200000~ and press ~<CR>~.
+1. At the heading, press ~{property}~. A list shows what is set, and
+   ~1<CR>~ takes "another property". Type ~TOOLS org_read org_update<CR>~.
+2. Press ~{property}~ and ~1<CR>~ again, and type ~BUDGET 200000<CR>~.
 3. Save the file with ~:w<CR>~. The heading looks the same, because
    properties are hidden.
 4. Press ~{agent_assign}~. A question opens.
@@ -202,6 +202,11 @@ else.
 If another window opens in step 3, read the request there and press ~y~. Do
 not press ~a~ or ~l~, which allow later requests too.
 
+The plugin straps-classifier, if you use it, checks what agents want to do.
+It can refuse a request before you are asked, and then no window opens. If the
+agent finishes and no note is there, open its session with ~{agent_open}~ and
+read why.
+
 ~{agent_deny}~ says no, and ~{agent_stop}~ stops an agent. ~{agent_open}~ shows its
 session, and ~<C-w>c~ closes that window.
 
@@ -215,7 +220,9 @@ DONE. If it fails, the heading goes back to "to do". This check needs the
 program =bash=. It passes if the line "Approved" says yes, so it fails
 first, and the agent works twice. *Both times cost tokens*. If a request
 changes this line, say no with ~{agent_deny}~. If step 3 opens a window,
-press ~y~ there. Do step 3 for each new request.
+press ~y~ there. Do step 3 for each new request. If no request comes,
+straps-classifier may have refused it: ~{agent_open}~ at "Name a fruit" shows
+why.
 
 To stop early, go to "Name a fruit". ~{agent_stop}~ stops an agent at work,
 and ~{agent_plan_end}~ ends the plan. To do step 2 again after that, release the
@@ -270,7 +277,8 @@ The two headings below are a plan with two steps. The second one has the
 property =DEPENDS= with the word =previous=, so it waits for the first.
 Each gets an agent of its own, with the limits of this heading. Both cost
 tokens. If the plan stops early, the heading with =◆= names the reason and
-the key that helps.
+the key that helps. If straps-classifier refuses a request, no window
+opens, and ~{agent_open}~ at the heading of the step shows why.
 
 1. Save the file with ~:w<CR>~.
 2. At the heading, press ~{agent_plan}~. Read the question and press ~y~

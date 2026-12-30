@@ -90,7 +90,8 @@ function M.of(outline, heading)
   facts.agent, facts.effort = parse.property(properties, "AGENT"), parse.property(properties, "EFFORT")
   facts.depends, facts.autostart = parse.property(properties, "DEPENDS") ~= nil, (parse.property(properties, "AUTOSTART"))
   facts.identify = function() facts.id = parse.property(properties, "ID") or false end
-  if facts.agent then facts.title = address.title(heading) end
+  if heading.done and not facts.agent then facts.last_agent = parse.property(properties, "AGENT_LAST") end
+  if facts.agent or facts.last_agent then facts.title = address.title(heading) end
   facts.check_seam = function() return mend.is_sewn(outline, heading, facts.id) end
   facts.look_again = function(path_of)
     if facts.agent then facts.now = cinch.live(facts.id, outline, heading, type(path_of) == "function" and path_of() or path_of) end

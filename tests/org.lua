@@ -64,7 +64,8 @@ function M.start(T, width, height)
   function H.keys_after_timeout(...)
     child.lua("vim.o.timeoutlen = 20")
     for _, each in ipairs({ ... }) do child.type(each, 80) end
-    local is_waiting = vim.rpcrequest(child.channel, "nvim_get_mode").blocking
+    local waiting_mode = vim.rpcrequest(child.channel, "nvim_get_mode")
+    local is_waiting = waiting_mode.blocking or waiting_mode.mode:find("^r") ~= nil
     if is_waiting then child.type("<Esc>") end
     child.lua("vim.o.timeoutlen = 1000")
     if is_waiting then error("Neovim still waits for a key after " .. table.concat({ ... }), 2) end

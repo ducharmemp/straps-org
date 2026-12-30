@@ -11,6 +11,10 @@ local TITLES = { a = "One", b = "Two", c = "Three", d = "Four" }
 N.lua([[
   agents.QUIET, agents.STANDS = 2, 2
   vim.ui.select = function(list, _, done) done(math.random(4) > 1 and list[math.random(#list)] or nil) end
+  vim.ui.input = function(_, done)
+    local kind = math.random(3)
+    done(kind == 1 and '' or kind == 2 and 'Look again' or nil)
+  end
   local steps = agents.steps
   _G.allowed, _G.broken, _G.starts, _G.compared, _G.path = {}, {}, 0, 0, folder .. "/org/random.org"
   _G.IDS = { One = "a", Two = "b", Three = "c", Four = "d" }

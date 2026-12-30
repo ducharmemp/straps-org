@@ -145,6 +145,13 @@ function M.begin(options)
     child.at(line or 1)
   end
   function N.act(name) child.lua("act(...)", name) end
+  function N.health()
+    return child.lua([[
+      vim.cmd("checkhealth straps-org")
+      vim.wait(5000, function() return vim.bo.filetype == "checkhealth" end, 5)
+      return table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
+    ]])
+  end
   function N.to(id)
     child.lua([[
       for row, line in ipairs(vim.api.nvim_buf_get_lines(0, 0, -1, false)) do

@@ -509,7 +509,8 @@ agents.states  default: { running = "", waiting = "", done = "REVIEW",
 
         The state that a heading gets when its agent runs, waits, is done, was
         stopped or failed. An empty word, or a word that the file does not
-        have, leaves the state as it is.
+        have, leaves the state as it is. When you give a heading to an agent,
+        the question says which state it gets when the agent is done.
 
 usage_properties  default: { "AGENT_REQUESTS", "AGENT_INPUT_TOKENS",
     "AGENT_OUTPUT_TOKENS" }
@@ -629,6 +630,8 @@ Everywhere~
 ------------------------------------------------------------------------------
 Actions, after <Leader>o in an Org file~
                                                           *straps-org-actions*
+`p` opens a list (|straps-org-property-list|).
+
 The middle column is the name for |:Org|. A count repeats the actions for the
 next and previous state, for the priority up and down, for the level, and for
 moving up and down: `3<Leader>o+`. `.` does not repeat these actions.
@@ -742,6 +745,21 @@ edit. If you pause longer than 'timeoutlen' after `c`, `cc` and `cw` still
 replace the cell, but not with a count, and `ciw` changes only the word. A
 global mapping of yours for `c` or `w` after an operator stays, and then the
 same key after such a pause does not replace the cell.
+
+`j` and `k` skip drawers and rule rows of tables. With 'relativenumber', the
+numbers are the counts that `j` and `k` need, so a row that they skip has no
+number. In a window with less than 40 columns for text, drawers are visible
+and the numbers are those of Neovim.
+
+Neovim's own motions count the hidden lines too. While an operator such as |d|
+or |y| waits for its motion, and in blockwise Visual mode, the numbers
+therefore change to Neovim's own: press |d|, read the number, type `6j`. A
+count that you read before the operator, as in `3dd` or `3yy`, can be too
+small if a drawer is in between. To use the numbers that you see, select
+first: `V2jd`. If the last line of the range is a heading, its drawer stays.
+After `c`, `gw` and |gc|, which also begin longer keys, the numbers change
+when 'timeoutlen' ends. If you type the count before that, as in `c3j`, they
+do not change. A range such as `:.,+3` counts the hidden lines too.
 
   <C-a>        n   change the date or number
   <C-a>        x   move the dates by days, or change the numbers
@@ -1778,13 +1796,15 @@ Limits of a run~
   that lacks `pipeline.observe_command_on_confirm`, Straps asks once more for
   bash after a guard waited or asked.
 - With straps-classifier in auto mode, your yes to the block also answers an
-  objection of the classifier to this exact command, so no request follows.
+  objection of the classifier to this exact command, so no request follows
+  an objection.
   The classifier still checks the command, and its model reads it unless a
   rule or a code check of the classifier decides first: your yes also answers
   the objection of such a check, for example to a command that runs text it
   decodes. If the classifier refuses the command, the block does not run. It
   still asks about a command that names a control of the editor or of the
-  classifier, such as `$NVIM`. A straps-classifier without `approve_call`
+  classifier, such as `$NVIM`, and about a command that it could not finish
+  checking. A straps-classifier without `approve_call`
   handles each objection as before.
 - The code with its variables and input can have 100,000 bytes.
 - With `:stdin`, python and js do not find modules beside the Org file, except
@@ -1953,6 +1973,10 @@ The question~
 
 Before an agent starts, a window shows the file, the directory, the session,
 the model, the tools, the budget and the exact text of the first message.
+After `<Leader>oma`, the line "State" says whether the state changes when the
+agent finishes. It is left out if a repeating date moves on instead. A line
+with `!` warns if a heading below has a `CHECK`, because a `CHECK` counts only
+in a plan (|straps-org-plan-checks|).
 From your heading, only the clock lines, the logbook, `AGENT`, `AGENT_LAST`,
 `LAST_REPEAT` and the usage properties are left out. Straps also sends its own
 system prompt, which stands at the top of the session.
@@ -1963,7 +1987,8 @@ system prompt, which stands at the top of the session.
   n     Do not start. `q` and `<Esc>` do the same.
 
 A part counts as seen after 0.2 seconds. A jump with `G` or a search adds only
-what it shows. If the heading changes meanwhile, the question comes again.
+what it shows. The last page also repeats lines that you have seen, so that it
+fills the window. If the heading changes meanwhile, the question comes again.
 
 While it works~
 
@@ -1975,7 +2000,12 @@ The heading shows its state, the time, the tokens and what the agent asks.
   <Leader>omn   Deny it.
   <Leader>omo   Open the session. A question of the agent is answered there.
   <Leader>oms   Stop the agent and its child sessions.
-  <Leader>omc   Let a stopped or finished agent go on with the heading.
+  <Leader>omc   Let a stopped or finished agent go on with the heading. For a
+                finished agent it asks for a message first, and sends this
+                message without the text of the heading. An empty message
+                sends the whole heading. It does not ask at the current step
+                of a plan, if the session is closed, or if the agent finished
+                in another Neovim or before a restart.
   <Leader>omr   Take the heading back.
   <Leader>oml   All agents: waiting, running, finished today, and those that
                 are not in this Neovim.
@@ -1991,7 +2021,8 @@ was stopped leaves a note. `≥` before a number means that at least so much was
 used.
 
 The heading stays with the agent until you set it to a done state or take it
-back. `AGENT` then becomes `AGENT_LAST`. At a scheduled task this happens at
+back. `AGENT` then becomes `AGENT_LAST`. A done heading shows it as "last
+agent" if there is room after the title. At a scheduled task this happens at
 the end of each run (|straps-org-scheduled|).
 
                                                             *straps-org-plans*
@@ -2140,8 +2171,8 @@ it. Your yes also answers an objection of straps-classifier in auto mode to
 this exact text, with the same limits as for a block that you run
 (|straps-org-run-limits|): the classifier still checks the text, can still
 refuse it, and still asks about a text that names a control of the editor or
-of the classifier. With a Straps that lacks
-`pipeline.observe_command_on_confirm`, Straps asks once more for bash after a
+of the classifier, or that it could not finish checking. With a Straps that
+lacks `pipeline.observe_command_on_confirm`, Straps asks once more for bash after a
 guard waited, or asked in the default review mode. The yes ends with the
 plan. When an agent gets a step, it is told which block runs, and that it must
 not change it. If you accept another check while the session of the step is
@@ -2954,6 +2985,24 @@ again when you continue the heading.
           answer that crosses it, so it can use somewhat more.
 
 `AUTOSTART` is protected like the limits (|straps-org-scheduled|).
+
+                                                   *straps-org-property-list*
+`<Leader>op` lists the properties of the heading, and the limits that come
+from above with their place.
+
+  another property     Type `NAME value`. Without a value, the property is
+                       removed. `<Tab>` completes names and values.
+  own property         Change its value. An empty value removes it. `ID`,
+                       `AGENT`, `AGENT_LAST`, `LAST_REPEAT` and the usage
+                       properties are only shown. A property with more than
+                       one line, or with a `+` line, is changed in the drawer.
+  limit from above     Give the heading a value of its own. The limit above
+                       stays, and an empty answer writes nothing. If the
+                       heading has its own value, only a message comes.
+
+After you change a limit with this key, a message says what holds at the
+heading now. For marked headings of the agenda there is no list: type
+`NAME value`.
 
 A heading above limits the headings below it too, and so does a line such as
 `#+PROPERTY: TOOLS read`. Of several `TOOLS` only what is in all of them is

@@ -15,6 +15,7 @@ local mappings = require("straps-org.mappings")
 local menu = require("straps-org.menu")
 local parse = require("straps-org.parse")
 local paths = require("straps-org.paths")
+local property_question = require("straps-org.property_question")
 local query = require("straps-org.query")
 local refile = require("straps-org.refile")
 local strap = require("straps-org.strap")
@@ -181,11 +182,15 @@ local function item_row(view, item, width, options, label, group)
     vim.list_extend(tail, agent)
     tail_width = strap.width_of(tail)
   end
+  local stitches = info.total > 0 and 3 * #info.marks + 3 or 0
+  local room = width - used - strap.width_of(title) - tail_width - (stitches > 0 and stitches + 3 or 2)
+  vim.list_extend(tail, strap.last_agent(info, room))
+  tail_width = strap.width_of(tail)
   vim.list_extend(out, clipped(title, math.max(8, width - used - tail_width - 2)))
   used = strap.width_of(out)
   local free = width - used - tail_width - 1
   local figure = info.now and cinch.figure(info.now, info.look, free - 6) or {}
-  local wanted = (info.total > 0 and 3 * #info.marks + 3 or 0) + (#figure > 0 and strap.width_of(figure) + 2 or 0)
+  local wanted = stitches + (#figure > 0 and strap.width_of(figure) + 2 or 0)
   local band = math.min(wanted, free - 2)
   if band >= 4 then
     out[#out + 1] = { " " }
@@ -697,9 +702,13 @@ end
 local function run_on(target, name, ...)
   local heading, entry = present(target)
   if not heading then return refused("the heading is gone") end
+  local is_accepted = true
   local place = { path = target.path, address = address.of(entry.outline, heading), win = api.nvim_get_current_win(), after = refresh_soon,
-    refused = function() index.refresh(refresh_soon) end }
-  return actions.run_at(place, name, ...)
+    refused = function()
+      is_accepted = false
+      index.refresh(refresh_soon)
+    end }
+  return actions.run_at(place, name, ...), is_accepted
 end
 
 local QUESTIONS = { state = "State (none for no state): ", priority = "Priority, empty for none: ", property = "Property (NAME value): ",
@@ -742,13 +751,15 @@ local function hold(marks)
 end
 
 local function run_all(marks, name, value, count, left)
-  local all = targets(marks, name == "archive")
-  for _, target in ipairs(all) do
+  local all, done = targets(marks, name == "archive"), {}
+  for index_of, target in ipairs(all) do
     for _ = 1, actions.by_name[name].counted and count or 1 do
-      if not run_on(target, name, name == "tags" and value and changed_tags(target, value) or value, true) then break end
+      local ok, is_accepted = run_on(target, name, name == "tags" and value and changed_tags(target, value) or value, true)
+      done[index_of] = ok and is_accepted
+      if not ok then break end
     end
   end
-  if not current then return end
+  if not current then return done end
   current.marks = {}
   for index_of, target in ipairs(name ~= "archive" and all or {}) do
     local heading, entry = present(target)
@@ -756,6 +767,7 @@ local function run_all(marks, name, value, count, left)
   end
   for index_of, mark in ipairs(left or {}) do current.marks[#all + index_of] = mark end
   refresh_soon()
+  return done
 end
 
 local function in_order(marks)
@@ -862,6 +874,36 @@ local function hold_here()
   end
 end
 
+local function property_options(prompt, items)
+  local first = targets(items)[1]
+  local entry = first and index.get(first.path)
+  if not entry then return { prompt = prompt } end
+  return property_question.options(prompt, entry.outline, entry.path)
+end
+
+local function own_value(target, name)
+  local heading, entry = present(target)
+  local value = heading and parse.property(parse.properties(entry.outline, heading), name)
+  return value and vim.trim(value) or nil
+end
+
+local function limit_teller(text, answered)
+  local name, content = actions.property_named(text)
+  if name == "" or not property_question.is_limit(name) then return nil end
+  local all = targets(answered)
+  local is_wanted = vim.tbl_map(function(target) return content ~= "" or own_value(target, name) ~= nil end, all)
+  return function(done)
+    local places = {}
+    for index_of, target in ipairs(all) do
+      local heading, entry = present(target)
+      if heading and done[index_of] and is_wanted[index_of] then
+        places[#places + 1] = { outline = entry.outline, address = address.of(entry.outline, heading) }
+      end
+    end
+    property_question.tell_limits({ say = say, property_named = actions.property_named }, text, places)
+  end
+end
+
 function M.act(name, chosen)
   if name == "agents" then return M.commands.agents() end
   chosen = chosen or chosen_here()
@@ -880,10 +922,14 @@ function M.act(name, chosen)
       return calendar.ask({ prompt = prompt, none = true, empty = "type a date, or none to remove it" }, use)
     elseif QUESTIONS[name] then
       local held = hold(items)
-      return vim.ui.input({ prompt = ("%s for %s: %s"):format(name, plural(#items, "heading"), QUESTIONS[name]) }, function(text)
+      local options = { prompt = ("%s for %s: %s"):format(name, plural(#items, "heading"), QUESTIONS[name]) }
+      if name == "property" then options = property_options(options.prompt, items) end
+      return vim.ui.input(options, function(text)
         if not text then return held.drop() end
         local same, changed = held.now(name, text)
-        run_all(same, name, text, nil, vim.list_extend(changed, left))
+        local tell = name == "property" and limit_teller(text, same)
+        local done = run_all(same, name, text, nil, vim.list_extend(changed, left))
+        if tell then tell(done) end
       end)
     end
     return run_all(items, name, nil, count, left)

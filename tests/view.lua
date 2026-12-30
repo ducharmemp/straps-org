@@ -238,7 +238,7 @@ test("dates, tags, priorities and properties are asked for", function()
   T.eq(true, child.lines()[1]:find("^%* TODO %[#A%] One%s+:work:home:$") ~= nil)
   type_keys("\\o-", "\\o-", "\\o-")
   T.eq(nil, child.lines()[1]:find("[#", 1, true))
-  child.keys("\\opEFFORT 1:00<CR>")
+  child.keys("\\op1<CR>EFFORT 1:00<CR>")
   T.eq(":EFFORT: 1:00", vim.trim(child.lines()[4]):gsub("%s+", " "))
   child.keys("\\od<C-u>never<CR>")
   T.eq({ true, 3 }, { table.concat(child.screen(), "\n"):find('"never" is not a date', 1, true) ~= nil, child.lua("return #vim.api.nvim_list_wins()") })
@@ -648,13 +648,14 @@ end)
 
 test("commands with a space or the own line do what they do without", function()
   child.open("* a :x:\nDEADLINE: <2026-12-26 Sat>\n| a | b | c |")
-  child.lua("vim.ui.input = function(_, answer) _G.asked = true answer(nil) end")
+  child.lua("_G.real = vim.ui.input vim.ui.input = function(_, answer) _G.asked = true answer(nil) end")
   type_keys(":Org deadline <CR>", "<Esc>")
   child.keys(":Org tags <CR>")
   T.eq({ "* a :x:", "DEADLINE: <2026-12-26 Sat>" }, vim.list_slice(child.lines(), 1, 2))
   child.at(3, 10)
   child.keys(":.Org table_delete_column<CR>")
   T.eq("| a | b |", child.lines()[3])
+  child.lua("vim.ui.input = _G.real")
 end)
 
 test("a clipboard without a tool stops the cut", function()
@@ -1024,4 +1025,464 @@ test("the folds are built again once after a heading was joined and split in ins
   T.eq(1, built)
 end)
 
+child.lua([[
+  function _G.set_numbers(number, relative)
+    vim.go.number, vim.go.relativenumber, vim.o.number, vim.o.relativenumber = number, relative, number, relative
+  end
+  function _G.numbers()
+    vim.cmd("redraw")
+    local out, from, last = {}, vim.api.nvim_win_get_position(0)[2], nil
+    for line = vim.fn.line("w0"), vim.fn.line("w$") do
+      local row = vim.fn.screenpos(0, line, 1).row
+      local is_shown = row > 0 and (vim.fn.foldclosed(line) == -1 or vim.fn.foldclosed(line) == line)
+      local cells = {}
+      for column = 1, is_shown and vim.fn.getwininfo(vim.api.nvim_get_current_win())[1].textoff or 0 do cells[column] = vim.fn.screenstring(row, from + column) end
+      if is_shown and row == last then out[#out] = nil end
+      if is_shown then out[#out + 1], last = { line, table.concat(cells):match("%d+") or "" }, row end
+    end
+    return out
+  end
+  function _G.missed(mode)
+    local at, out, count = vim.api.nvim_win_get_cursor(0), {}, 0
+    for _, each in ipairs(numbers()) do
+      local line, number = each[1], each[2]
+      local closed = vim.fn.foldclosed(at[1])
+      if number ~= "" and line ~= at[1] and line ~= closed then
+        vim.cmd(("normal %s%s%s"):format(mode or "", number, line > at[1] and "j" or "k"))
+        local now = vim.fn.line(".")
+        local fold = vim.fn.foldclosed(now)
+        count = count + 1
+        if (fold == -1 and now or fold) ~= line then out[#out + 1] = { line, number, now } end
+        vim.cmd("normal! " .. vim.keycode("<Esc>"))
+        vim.api.nvim_win_set_cursor(0, at)
+      end
+    end
+    return { out, count }
+  end
+]])
+
+local DRAWER = "\n:PROPERTIES:\n:TOOLS: read\n:BUDGET: 5\n:END:\n"
+local FOUR = "* TODO One" .. DRAWER .. "body one\n* TODO Two" .. DRAWER .. "body two\n* TODO Three" .. DRAWER .. "body three\n* TODO Four" .. DRAWER .. "body four"
+
+local function shown_numbers() return child.lua("return vim.tbl_map(function(each) return each[2] end, numbers())") end
+
+local function number_test(name, body)
+  test(name, function()
+    child.lua("set_numbers(true, true)")
+    local ok, problem = xpcall(body, debug.traceback)
+    child.type("<Esc><Esc>", 100)
+    child.lua("vim.cmd('silent! only!') set_numbers(false, false) vim.o.timeoutlen = 1000 pcall(vim.api.nvim_del_augroup_by_name, 'Waits')")
+    if not ok then error(problem, 0) end
+  end)
+end
+
+number_test("relative numbers are the counts that j and k need", function()
+  child.open(FOUR .. "\n| a | b |\n|---+---|\n| 1 | 2 |\n| 3 | 4 |\nlast")
+  for _, line in ipairs({ 1, 6, 13, 19, 24, 25, 27, 29 }) do
+    child.at(line)
+    for _, mode in ipairs({ "", "v", "V" }) do
+      local found = child.lua("return missed(...)", mode)
+      T.eq({ line, mode, {} }, { line, mode, found[1] })
+      T.eq({ line, true }, { line, found[2] >= 9 })
+    end
+  end
+  child.at(25)
+  T.eq("", child.lua("for _, each in ipairs(numbers()) do if each[1] == 26 then return each[2] end end"))
+  T.eq("25", child.lua("for _, each in ipairs(numbers()) do if each[1] == 25 then return each[2] end end"))
+end)
+
+number_test("relative numbers follow folds above, below and at the cursor", function()
+  child.open(FOUR)
+  child.at(12)
+  T.eq({ "3", "2", "1", "12", "1", "2", "3", "4" }, shown_numbers())
+  child.lua("vim.cmd('1foldclose')")
+  T.eq({ 1, "2" }, child.lua("return numbers()[1]"))
+  T.eq({}, child.lua("return missed()")[1])
+  child.lua("vim.cmd('13foldclose')")
+  T.eq({}, child.lua("return missed()")[1])
+  child.at(18)
+  child.lua("vim.cmd('13foldclose')")
+  T.eq({}, child.lua("return missed()")[1])
+  child.lua("vim.cmd('13foldopen')")
+  T.eq({}, child.lua("return missed()")[1])
+end)
+
+number_test("the width of the number column stays when the cursor moves", function()
+  child.open(FOUR .. ("\nline"):rep(120))
+  local function offset() return child.lua("vim.cmd('redraw') return vim.fn.getwininfo(vim.api.nvim_get_current_win())[1].textoff") end
+  local before = offset()
+  for _, keys in ipairs({ "5j", "9j", "G", "gg" }) do
+    child.keys(keys)
+    T.eq({ keys, before }, { keys, offset() })
+  end
+  child.lua("set_numbers(false, true)")
+  child.at(6)
+  T.eq({}, child.lua("return missed()")[1])
+end)
+
+number_test("each window has its own numbers, also where drawers are visible", function()
+  for width = 38, 47 do
+    child.open(FOUR)
+    child.lua("vim.cmd('vsplit') vim.cmd('vertical resize ' .. ...)", width)
+    child.at(6)
+    T.eq({ width, {} }, { width, child.lua("return missed()")[1] })
+    local is_narrow = child.lua("return require('straps-org.draw').width(0) < require('straps-org.draw').NARROW")
+    child.at(1)
+    T.eq({ width, is_narrow and "2" or "1" }, { width, shown_numbers()[3] == "2" and is_narrow and "2" or "1" })
+    child.keys("j")
+    T.eq({ width, is_narrow and 2 or 6 }, { width, child.cursor()[1] })
+    child.lua("vim.cmd('wincmd l')")
+    child.at(13)
+    T.eq({ width, {} }, { width, child.lua("return missed()")[1] })
+    child.lua("vim.cmd('only!')")
+  end
+end)
+
+local COUNTS, NATIVE = { "1", "1", "2", "3", "4", "5", "6", "7" }, { "1", "5", "6", "11", "12", "17", "18", "23" }
+
+local function numbers_after(keys, time)
+  if keys then child.type(keys, time or 150) end
+  return shown_numbers()
+end
+
+local function becomes(wanted, keys)
+  local shown = numbers_after(keys, 30)
+  vim.wait(3000, function()
+    shown = shown_numbers()
+    return vim.deep_equal(shown, wanted)
+  end, 20)
+  T.eq({ keys, wanted }, { keys, shown })
+end
+
+number_test("while an operator waits the numbers are those of Neovim", function()
+  child.open(FOUR)
+  child.at(1)
+  T.eq(COUNTS, numbers_after())
+  for _, keys in ipairs({ "d", "y", "gU", "<C-v>" }) do
+    becomes(NATIVE, keys)
+    becomes(COUNTS, "<Esc>")
+  end
+  T.eq(COUNTS, numbers_after("yy"))
+  becomes(NATIVE, "d")
+  child.type("6j", 150)
+  T.eq({ ":PROPERTIES:", "* TODO Three" }, { child.lines()[1], child.lines()[6] })
+end)
+
+number_test("an earlier callback that waits for a key does not keep the old numbers", function()
+  child.lua([[
+    require("straps-org.numbers").follow(false)
+    vim.api.nvim_create_autocmd("ModeChanged", { group = vim.api.nvim_create_augroup("Waits", {}), pattern = "*:no*", callback = function()
+      vim.api.nvim_feedkeys(vim.fn.getcharstr(), "nt", false)
+    end })]])
+  child.open(FOUR)
+  child.at(1)
+  becomes(COUNTS)
+  becomes(NATIVE, "d")
+  child.type("<Esc><Esc>", 200)
+end)
+
+number_test("only the window of the operator changes its numbers, and only if it shows an Org file", function()
+  child.open(FOUR)
+  child.lua("vim.cmd('split') vim.api.nvim_win_set_cursor(vim.fn.win_getid(2), { 1, 0 })")
+  child.at(1)
+  local function other() return child.lua("vim.cmd('redraw!') return vim.api.nvim_win_call(vim.fn.win_getid(2), function() return vim.tbl_map(function(each) return each[2] end, numbers()) end)") end
+  numbers_after("d")
+  T.eq({ NATIVE, COUNTS }, { shown_numbers(), other() })
+  numbers_after("<Esc>")
+  child.lua("vim.cmd('enew')")
+  numbers_after("d")
+  T.eq(COUNTS, other())
+  numbers_after("<Esc>")
+end)
+
+number_test("the numbers come back when blockwise Visual mode ends without a key", function()
+  child.open(FOUR)
+  child.lua("vim.cmd('split') vim.api.nvim_win_set_cursor(vim.fn.win_getid(2), { 1, 0 })")
+  child.at(1)
+  becomes(NATIVE, "<C-v>")
+  child.lua("vim.defer_fn(function() vim.api.nvim_set_current_win(vim.fn.win_getid(2)) end, 20)")
+  vim.wait(60)
+  T.eq("\22", child.lua("return vim.api.nvim_get_mode().mode"))
+  becomes(NATIVE)
+  child.type("<Esc>", 100)
+  child.lua("vim.cmd('only')")
+  child.at(1)
+  becomes(NATIVE, "<C-v>")
+  child.lua([=[
+    local lines, other = vim.api.nvim_buf_get_lines(0, 0, -1, false), vim.api.nvim_create_buf(true, false)
+    vim.api.nvim_buf_set_lines(other, 0, -1, false, lines)
+    vim.defer_fn(function()
+      vim.api.nvim_set_current_buf(other)
+      require("straps-org.view").attach(other)
+    end, 20)]=])
+  vim.wait(80)
+  T.eq("n", child.lua("return vim.api.nvim_get_mode().mode"))
+  becomes(COUNTS)
+end)
+
+number_test("the numbers change when an Org file appears while an operator waits", function()
+  local function appears(before, during)
+    child.open(FOUR)
+    child.lua([=[
+      _G.org = vim.api.nvim_get_current_buf()
+      _G.plain = vim.api.nvim_create_buf(true, false)
+      vim.api.nvim_buf_set_lines(plain, 0, -1, false, vim.api.nvim_buf_get_lines(org, 0, -1, false))
+      vim.api.nvim_set_current_buf(plain)]=])
+    child.lua(before)
+    child.at(1)
+    child.lua("vim.defer_fn(function() " .. during .. " end, 100)")
+    child.type("d", 200)
+    T.eq("no", vim.rpcrequest(child.channel, "nvim_get_mode").mode)
+    becomes(NATIVE)
+    child.type("<Esc>", 60)
+  end
+  appears("", "vim.api.nvim_set_current_buf(org)")
+  appears("", "require('straps-org.view').attach(plain)")
+end)
+
+number_test("the numbers change after c when 'timeoutlen' ends, and not if a count is typed before", function()
+  child.lua("vim.o.timeoutlen = 600")
+  child.open(FOUR)
+  child.at(1)
+  child.settle()
+  local function is_native() return child.output():gsub("\27%[[%d;?]*%a", " "):find("%f[%d]23%f[%D]") ~= nil end
+  local function drawn(keys, time)
+    child.output()
+    child.type(keys, time)
+    return is_native()
+  end
+  T.eq({ false, false }, { drawn("c", 250), child.is_blocked() == false })
+  vim.wait(800)
+  T.eq(true, is_native())
+  child.type("<Esc>", 150)
+  T.eq(false, drawn("c", 200))
+  T.eq(false, drawn("3", 900))
+end)
+
+number_test("the text does not move sideways when the numbers change", function()
+  child.open("* A\ntext\n* B\ntext")
+  child.at(1)
+  local function offset() return child.lua("vim.cmd('redraw') return vim.fn.getwininfo(vim.api.nvim_get_current_win())[1].textoff") end
+  for _, number in ipairs({ true, false }) do
+    child.lua("vim.wo.number = ...", number)
+    local before = offset()
+    child.type("<C-v>", 150)
+    T.eq({ number, before }, { number, offset() })
+    child.type("<Esc>", 150)
+    T.eq({ number, before }, { number, offset() })
+  end
+  child.lua("vim.cmd('split') vim.cmd('resize 10') vim.wo.winbar = 'bar' vim.wo.number = false")
+  local before = offset()
+  child.type("<C-v>", 150)
+  local during = offset()
+  child.lua("vim.wo.winbar = ''")
+  T.eq(before, during)
+end)
+
+number_test("a sign stays visible in the number column", function()
+  child.open("* A\ntext\nmore")
+  child.at(1)
+  child.lua("vim.wo.signcolumn = 'number' vim.api.nvim_buf_set_extmark(0, vim.api.nvim_create_namespace('sign test'), 1, 0, { sign_text = 'E>' })")
+  local shown = child.screen()
+  child.lua("vim.wo.signcolumn = 'auto'")
+  T.eq({ true, "2" }, { shown[2]:find("E>", 1, true) ~= nil, shown[3]:match("^%s*(%d+)") })
+end)
+
+number_test("a closed heading that ends with a table rule has a number, and k stops there", function()
+  child.open("* A\ntext\n* B\n|a|b|\n|---+---|\n* C\nx")
+  child.lua("vim.cmd('3foldclose')")
+  child.at(6)
+  T.eq({ "3", "2", "1", "6" }, vim.list_slice(shown_numbers(), 1, 4))
+  child.keys("k")
+  T.eq(3, child.lua("return vim.fn.foldclosed('.')"))
+end)
+
+number_test("without an Org buffer no key is listened to", function()
+  child.open("* TODO One")
+  local function count() return child.lua("return vim.on_key()") end
+  local with = count()
+  child.lua("vim.cmd('enew | silent! %bwipeout!')")
+  T.eq(with - 1, count())
+end)
+
+test("a change by the plugin hides its new drawer before the next redraw", function()
+  child.open("* TODO One\nbody\n* TODO Two\nx")
+  local shown = child.lua([[
+    require("straps-org.save").record(0)
+    local result = require("straps-org.save").change(0, { "* TODO One", ":PROPERTIES:", ":ID: a", ":END:", ":LOGBOOK:", "- n", ":END:", "body", "* TODO Two", "x" })
+    vim.cmd("redraw")
+    local out = { result ~= nil }
+    for row = 1, 9 do
+      local cells = {}
+      for column = 1, 40 do cells[column] = vim.fn.screenstring(row, column) end
+      out[#out + 1] = table.concat(cells)
+    end
+    return out]])
+  T.eq({ true, nil, nil }, { shown[1], table.concat(shown, "\n", 2):find("PROPERTIES", 1, true), table.concat(shown, "\n", 2):find("LOGBOOK", 1, true) })
+  T.eq(true, table.concat(shown, "\n", 2):find("body", 1, true) ~= nil)
+end)
+
+test("a drawing error does not stop the write of a change", function()
+  local path = child.open("* TODO One\nbody")
+  T.eq({ true, "* DONE One" }, child.lua([=[
+    local path, view = ..., require("straps-org.view")
+    require("straps-org.save").record(0)
+    local refresh = view.refresh
+    view.refresh = function() error("cannot draw") end
+    local ok, result = pcall(require("straps-org.save").change, 0, { "* DONE One", "body" })
+    view.refresh = refresh
+    return { ok and result ~= nil, vim.fn.readfile(path)[1] }]=], path))
+end)
+
+local LAST = "\n:PROPERTIES:\n:AGENT_LAST: %s\n:END:"
+
+test("a done heading names its last agent if the name fits", function()
+  local function first_row(text, width, closed)
+    child.open(text .. "\nbody\n* Other")
+    child.lua("vim.cmd('vsplit | vertical resize ' .. ...)", width)
+    child.at(1)
+    if closed then child.lua("vim.cmd('1foldclose')") end
+    local row = vim.fn.strcharpart(child.screen()[1], 0, width)
+    child.lua("vim.cmd('only!')")
+    return row
+  end
+  for _, closed in ipairs({ false, true }) do
+    for _, width in ipairs({ 50, 78 }) do
+      local shown = first_row("* DONE Pay" .. LAST:format("Pay 3nhf"), width, closed)
+      T.eq({ width, closed, true }, { width, closed, shown:find("done  last agent 3nhf", 1, true) ~= nil })
+      local long = "* DONE " .. ("word "):rep(math.floor(width / 5) - 5) .. "end :tag:"
+      T.eq(first_row(long, width, closed), first_row(long .. LAST:format("word 3nhf"), width, closed))
+      local longer = "* DONE " .. ("word "):rep(30) .. "end :tag:"
+      T.eq(first_row(longer, width, closed), first_row(longer .. LAST:format("word 3nhf"), width, closed))
+      local marked = "* DONE Pay *" .. ("word "):rep(30) .. "end* :tag:"
+      T.eq(first_row(marked, width, closed), first_row(marked .. LAST:format("Pay 3nhf"), width, closed))
+    end
+    T.eq(nil, first_row("* TODO Pay" .. LAST:format("Pay 3nhf"), 78, closed):find("last agent", 1, true))
+    local steps, seen = "\n** DONE a\n** DONE b\n** DONE c\n** DONE d", {}
+    for width = 42, 70, 2 do
+      local plain = first_row("* DONE Pay" .. steps, width, closed)
+      local shown = first_row("* DONE Pay" .. LAST:format("Pay 3nhf") .. steps, width, closed)
+      local is_named = shown:find("last agent", 1, true) ~= nil
+      if is_named then T.eq({ width, select(2, plain:gsub("╪", "")) }, { width, select(2, shown:gsub("╪", "")) }) end
+      seen[tostring(is_named)] = true
+    end
+    T.eq({ ["true"] = true, ["false"] = true }, seen)
+  end
+end)
+
+test("the list of properties shows what is set, and a chosen one is edited", function()
+  child.lua([=[
+    _G.old = { vim.ui.select, vim.ui.input }
+    vim.ui.select = function(list, options, done)
+      _G.labels, _G.picked = vim.tbl_map(options.format_item, list), function(at) done(list[at]) end
+    end
+    vim.ui.input = function(options, done) _G.options, _G.answer = options, done end]=])
+  local ok, problem = xpcall(function()
+    local function pick(at) child.keys("\\op") child.settle() child.lua("_G.options, _G.answer = nil, nil picked(...)", at) end
+    local function labels() return child.lua("return _G.labels") end
+    child.open("* Parent\n:PROPERTIES:\n:TOOLS: org_read\n:MODEL: big\n:END:\n** TODO One\n:PROPERTIES:\n:ID: x1\n:Cost: 1\n:MODEL: small\n:Size: 2\n:Size: 3\n:AGENT_LAST: One 3nhf\n:TOOLS+: read\n:END:")
+    child.at(6)
+    pick(4)
+    T.eq({ "another property", "ID  x1", "Cost  1", "MODEL  small", "Size  2", "Size  3", "AGENT_LAST  One 3nhf", "TOOLS+  read",
+      'TOOLS  org_read  from "Parent"', 'MODEL  big  from "Parent"' }, labels())
+    T.eq({ "MODEL: ", "small" }, child.lua("return { options.prompt, options.default }"))
+    local before = child.text()
+    child.lua("answer(nil)")
+    T.eq(before, child.text())
+    for _, at in ipairs({ 2, 5, 6, 7, 8, 9, 10 }) do
+      child.notices()
+      pick(at)
+      T.eq({ at, false, 1, before }, { at, child.lua("return _G.answer ~= nil"), #child.notices(), child.text() })
+    end
+    pick(3)
+    child.lua("answer(' 1 ')")
+    T.eq(before, child.text())
+    pick(3)
+    child.lua("answer('7')")
+    T.eq(":Cost: 7", child.lines()[9])
+    pick(3)
+    child.lua("vim.api.nvim_buf_set_lines(0, 8, 9, true, { ':Cost: 70' })")
+    child.notices()
+    child.lua("answer('8')")
+    T.eq({ ":Cost: 70", { 'Org: the heading "One" changed meanwhile, so nothing was written' } }, { child.lines()[9], child.notices() })
+    pick(3)
+    child.lua("answer('')")
+    T.eq(nil, child.text():find("Cost", 1, true))
+    child.keys("\\op")
+    local uncancelled = child.text()
+    child.lua("picked(1) answer(nil)")
+    T.eq(uncancelled, child.text())
+    child.open("* TODO One\n:PROPERTIES:\n:empty:\n:END:")
+    child.at(1)
+    pick(2)
+    child.lua("answer('')")
+    T.eq("* TODO One", child.text())
+    child.open("* TODO One\n:PROPERTIES:\n:empty:\n:END:")
+    child.at(1)
+    pick(2)
+    child.lua("vim.api.nvim_buf_set_lines(0, 2, 2, true, { ':empty: x' })")
+    child.notices()
+    child.lua("answer('')")
+    T.eq({ ":empty: x", { 'Org: the heading "One" changed meanwhile, so nothing was written' } }, { child.lines()[3], child.notices() })
+    for _, each in ipairs({ { 2, ":cost: 9", "8" }, { 2, ":COST+: 9", "8" }, { 1, ":cost: 9", "Cost 8" }, { 1, ":COST+: 9", "Cost 8" } }) do
+      child.open("* TODO One\n:PROPERTIES:\n:Cost: 1\n:END:")
+      child.at(1)
+      pick(each[1])
+      child.lua("vim.api.nvim_buf_set_lines(0, 2, 2, true, { ... })", each[2])
+      local before = child.text()
+      child.notices()
+      child.lua("answer(...)", each[3])
+      T.eq({ before, { 'Org: the heading "One" changed meanwhile, so nothing was written' } }, { child.text(), child.notices() })
+    end
+    child.open(uncancelled)
+    child.at(1)
+    child.keys("\\op")
+    child.lua("picked(nil)")
+    T.eq(uncancelled, child.text())
+    child.lua("_G.usage = require('straps-org.config').options().usage_properties require('straps-org.config').options().usage_properties = { 'Tokens' }")
+    child.open("* TODO One\n:PROPERTIES:\n:Tokens: 5\n:END:")
+    child.at(1)
+    child.notices()
+    pick(2)
+    T.eq({ false, { "Org: Tokens is written by the plugin only" } }, { child.lua("return _G.answer ~= nil"), child.notices() })
+    child.lua("require('straps-org.config').options().usage_properties = _G.usage")
+    child.open("* Parent\n:PROPERTIES:\n:TOOLS: org_read\n:END:\n** TODO One")
+    child.at(5)
+    pick(2)
+    T.eq({ "TOOLS: ", "" }, child.lua("return { options.prompt, options.default }"))
+    child.lua("answer('')")
+    T.eq(5, #child.lines())
+    child.keys("\\op")
+    child.settle()
+    child.lua("_G.answer = nil vim.api.nvim_buf_set_lines(0, 5, 5, true, { ':PROPERTIES:', ':TOOLS: exec', ':END:' })")
+    child.notices()
+    child.lua("picked(2)")
+    T.eq({ false, { 'Org: the heading "One" changed meanwhile, so nothing was written' } }, { child.lua("return _G.answer ~= nil"), child.notices() })
+    child.lua("vim.api.nvim_buf_set_lines(0, 5, 8, true, {})")
+    child.notices()
+    pick(2)
+    child.lua("answer('org_read')")
+    T.eq(":TOOLS: org_read", child.lines()[7])
+    T.eq({ "Org: TOOLS was written and not checked, because Straps is missing or not set up" }, child.notices())
+    pick(2)
+    child.lua("answer('org_read')")
+    T.eq({}, child.notices())
+  end, debug.traceback)
+  child.lua("vim.ui.select, vim.ui.input = unpack(_G.old)")
+  if not ok then error(problem, 0) end
+end)
+
+test("the property prompt completes names and values with the built-in input", function()
+  child.open("#+NAME: tests\n#+begin_src sh\ntrue\n#+end_src\n* TODO One\n:PROPERTIES:\n:ID: abc\n:END:")
+  child.at(5)
+  local function type_slowly(...)
+    for _, keys in ipairs({ ... }) do
+      child.type(keys, 80)
+    end
+  end
+  type_slowly("\\op", "1<CR>", "CHE", "<Tab>", "te", "<Tab>", "<CR>")
+  T.eq(":CHECK: tests", child.lines()[8])
+  type_slowly("\\op", "1<CR>", "DEPENDS user pre", "<Tab>", "<CR>")
+  T.eq(":DEPENDS: user previous", child.lines()[9])
+end)
 child.stop()

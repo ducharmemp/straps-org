@@ -3,6 +3,12 @@ local here = vim.fs.dirname(vim.fs.abspath(arg[0]))
 local H = dofile(here .. "/org.lua").start(T, 100, 30)
 local stub = dofile(here .. "/agents_stub.lua")
 local child, test = H.child, H.test
+
+local function waits_for_key()
+  local mode = vim.rpcrequest(child.channel, "nvim_get_mode")
+  return mode.blocking or mode.mode:find("^r") ~= nil
+end
+
 local TODO = "todo = { 'TODO | DONE', 'ASKED | CANCELLED ANSWERED', 'DOING | FINISHED' }"
 local TODAY = os.date("%Y-%m-%d %a")
 
@@ -996,6 +1002,22 @@ test("a later run that finishes the heading is sewn at its end, a new failure te
   T.eq({ true, false }, { child.screen()[2]:find("╳ Target", 1, true) ~= nil, child.screen()[1]:find("╫", 1, true) ~= nil })
 end)
 
+test("a parent shows the seam of a child that is outside its window", function()
+  local lines = { "* TODO Parent" }
+  for index = 1, 70 do lines[#lines + 1] = "Text " .. index end
+  vim.list_extend(lines, { "** DOING Target", ":PROPERTIES:", ":ID: x", ":AGENT: Target 7k2m", ":END:", "Text" })
+  broken("motion = false", lines)
+  child.lua("vim.cmd('split') vim.cmd('normal! gg') vim.cmd('wincmd j')")
+  child.at(72)
+  settle()
+  T.eq(nil, child.screen()[1]:find("╫", 1, true))
+  child.lua("vim.cmd('Org next_state')")
+  settle()
+  local shown = child.screen()[1]
+  child.lua("vim.cmd('only')")
+  T.eq({ shown, true }, { shown, shown:find("⟧━╫━━━", 1, true) ~= nil })
+end)
+
 test("done without a failure, and a dropped heading, show no seam", function()
   agents(RUNNING)
   child.lua("require('straps-org.mend').clear() live.x.phase = 'finished' require('straps-org.records').change(101, { phase = 'finished' })")
@@ -1456,7 +1478,7 @@ test("an error while the screen is drawn stops the effects once and leaves the k
     child.keys("j")
     for _ = 1, 3 do
       child.lua("vim.cmd('redraw!') vim.wait(30)")
-      T.eq({ name, false }, { name, vim.rpcrequest(child.channel, "nvim_get_mode").blocking })
+      T.eq({ name, false }, { name, waits_for_key() })
     end
     child.keys("Gox<Esc>")
     local state = child.lua([[return { motion.is_moving(), vim.fn.getline("$"), vim.v.errmsg,
@@ -1489,7 +1511,7 @@ test("an effect that cannot be prepared is left out without a message", function
     local frames = play(",t")
     child.lua(case[2])
     T.eq({ index, 0, "* DONE Target" }, { index, #frames, child.lines()[1] })
-    T.eq({ index, "", {}, false }, { index, child.lua("return vim.v.errmsg"), child.notices(), vim.rpcrequest(child.channel, "nvim_get_mode").blocking })
+    T.eq({ index, "", {}, false }, { index, child.lua("return vim.v.errmsg"), child.notices(), waits_for_key() })
   end
   T.eq(true, #play(",T") == 0 and #play(",t") > 0)
   agents(RUNNING)
@@ -1497,7 +1519,7 @@ test("an effect that cannot be prepared is left out without a message", function
   child.lua("vim.v.errmsg = '' _G.old = motion.play motion.play = function() error('boom') end")
   child.lua("vim.schedule(function() require('straps-org.records').change(101, { phase = 'failed' }) end)")
   vim.wait(100)
-  T.eq(false, vim.rpcrequest(child.channel, "nvim_get_mode").blocking)
+  T.eq(false, waits_for_key())
   T.eq({ "", {} }, { child.lua("motion.play = old return vim.v.errmsg"), child.notices() })
 end)
 

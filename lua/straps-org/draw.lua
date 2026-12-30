@@ -1090,12 +1090,15 @@ local function note_touched(win, held, state)
   if next(held.touched) == nil then return end
   local touched = held.touched
   held.touched = {}
+  for id in pairs(mend.any() and touched or {}) do
+    for _, heading in ipairs(address.holders(state.outline, id)) do
+      if heading.parent and held.drawn[heading.parent.row] then held.late[heading.parent.row] = true end
+    end
+  end
   for row in pairs(held.drawn) do
     local heading = parse.at(state.outline, row)
     if heading and heading.row == row and touched[facts_of(state, heading).id or false] then
       held.late[row] = true
-      local above = mend.any() and heading.parent
-      if above and held.drawn[above.row] then held.late[above.row] = true end
       redraw_rows(held, row, heading.subtree_end)
     end
   end

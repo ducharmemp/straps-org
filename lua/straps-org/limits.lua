@@ -7,6 +7,7 @@ local M = {}
 
 local LARGEST = 2 ^ 53
 local NAMES = { "TOOLS", "MODEL", "BUDGET" }
+M.NAMES = NAMES
 
 local held, inherited = {}, {}
 local spent = setmetatable({}, { __mode = "k" })
@@ -44,6 +45,14 @@ local function levels_of(outline, heading)
     if settings.empty_properties[name] then top[#top + 1] = { name = name, invalid = name .. " has no value in a #+PROPERTY line" } end
   end
   out[#out + 1] = top
+  return out
+end
+
+function M.inherited(outline, heading)
+  local out = {}
+  for position, level in ipairs(levels_of(outline, heading)) do
+    for _, each in ipairs(position > 1 and level or {}) do out[#out + 1] = vim.tbl_extend("force", each, { place = level.place }) end
+  end
   return out
 end
 
@@ -180,6 +189,18 @@ end
 function M.lua_problem(limits)
   local missing = limits.tools and M.includes(limits, "lua") and classifier.missing()
   return missing and ("TOOLS allows lua, which can change these limits, so each call needs a check, and %s"):format(missing) or nil
+end
+
+function M.words(limits, name)
+  if name == "MODEL" then return "Model now: " .. (limits.model or "the one that Straps uses") end
+  if name == "BUDGET" then return "Budget now: " .. (limits.budget and limits.budget .. " tokens" or "no limit") end
+  if limits.tools then
+    local words = vim.tbl_keys(limits.tools)
+    table.sort(words)
+    return "Tools now: " .. (#words > 0 and table.concat(words, ", ") or "none")
+  end
+  if not limits.budget then return "Tools now: all" end
+  return "Tools now: all except " .. (classifier.missing() and "lua and define" or "define")
 end
 
 function M.check(session, tool, category, input)

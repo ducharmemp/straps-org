@@ -348,6 +348,15 @@ local function open_question(rows, options)
     look_after(0)
   end
 
+  local function show_end(info)
+    local cells, top, rows = info.width - info.textoff, #lines + 1, 0
+    while rows < info.height and top > 1 do
+      top = top - 1
+      rows = rows + api.nvim_win_text_height(win, { start_row = top - 1, end_row = top - 1 }).all
+    end
+    fn.winrestview({ topline = top, lnum = #lines, col = #lines[#lines], skipcol = math.max(0, rows - info.height) * cells })
+  end
+
   local function show_unseen()
     local first = self.shown[1]
     local at, line = first and first[1] == 1 and first[2] or 1, #lines
@@ -355,8 +364,14 @@ local function open_question(rows, options)
     local info = fn.getwininfo(win)[1]
     local row = math.floor((fn.virtcol({ line, at - starts[line] }, true, win)[1] - 1) / (info.width - info.textoff))
     vim.wo[win][0].scrolloff = 0
-    fn.winrestview({ topline = line, lnum = line, col = at - starts[line] - 1,
-      skipcol = math.max(0, row - 1) * (info.width - info.textoff) })
+    local rest = api.nvim_win_text_height(win, { start_row = line - 1, start_vcol = row * (info.width - info.textoff) }).all
+    if rest < info.height and self.aligned_at ~= at then
+      self.aligned_at = at
+      show_end(info)
+    else
+      fn.winrestview({ topline = line, lnum = line, col = at - starts[line] - 1,
+        skipcol = math.max(0, row - 1) * (info.width - info.textoff) })
+    end
     note_shown()
   end
 
@@ -452,6 +467,8 @@ local function session_words(view)
   return ('the open session "%s"%s'):format(one_line(sessions.title(view.session) or ""), view.target.origin or "")
 end
 
+local function keeps_state(heading, id, path) return plan ~= nil and heading.done == true and plan.keeps_state(id, path) end
+
 local function rows_of(view)
   local rows = {
     fact("File", view.path),
@@ -473,7 +490,11 @@ local function rows_of(view)
   elseif view.schedule_problem then
     rows[#rows + 1] = warning(view.schedule_problem .. ". No date starts this heading")
   end
+  local state = view.way == "assign" and not view.target.is_step
+    and request_text.state(view, word_for(view.outline, "finished"), keeps_state(view.heading, view.id, view.path))
+  if state then rows[#rows + 1] = fact("State", state) end
   vim.list_extend(rows, limit_rows(view))
+  if view.typed then rows[#rows + 1] = fact("Message", "The heading's text is not sent again") end
   if view.is_unattended then vim.list_extend(rows, approval_question.rows(view, fact, warning)) end
   if view.new_budget then
     rows[#rows + 1] = warning(("The budget of %d tokens was used up. With yes, the heading gets a new full budget"):format(view.new_budget))
@@ -667,7 +688,10 @@ local function inspect(target)
   if not target.is_step and not (plan and plan.is_current(view.id, view.path)) then
     view.scheduled, view.schedule_problem = schedule.of(outline, heading, view.path, view.id)
   end
-  view.message = { ("Work on this heading of the Org file %s. Its ID is %s."):format(view.path, view.id), "" }
+  view.typed = target.typed
+  local first = view.typed and ("This message is about the heading with the ID %s in the Org file %s."):format(view.id, view.path)
+    or ("Work on this heading of the Org file %s. Its ID is %s."):format(view.path, view.id)
+  view.message = { first, "" }
   local starts_schedule = view.scheduled ~= nil and view.way == "assign"
   if starts_schedule then
     local more = view.scheduled.mode == "unattended" and " " .. schedule.REQUEST_UNATTENDED or ""
@@ -676,7 +700,7 @@ local function inspect(target)
   local added = target.added
   if type(added) == "function" then added, view.warnings, view.check_rows = added(view) end
   if added then vim.list_extend(view.message, vim.list_extend(vim.list_slice(added), { "" })) end
-  view.text = request_text.text(outline, heading)
+  view.text = view.typed or request_text.text(outline, heading)
   vim.list_extend(view.message, view.text)
   view.judged_bytes = #table.concat(view.message, "\n")
   if starts_schedule then vim.list_extend(view.message, request_text.notes(view)) end
@@ -931,8 +955,6 @@ local function drop_next(step, reason)
   step.without = table.remove(step.choices, 1)
   return step.without ~= nil
 end
-
-local function keeps_state(heading, id, path) return plan ~= nil and heading.done == true and plan.keeps_state(id, path) end
 
 local function state_step(work, step, outline, heading)
   if keeps_state(heading, work.record.id, work.record.file) then return nil end
@@ -1728,15 +1750,30 @@ function M.assign(ctx)
 end
 
 function M.continue(ctx)
-  local place = here(ctx)
-  if not place.agent and not place.record then tools_kit().stop("this heading has no agent. Give it to one") end
-  if not place.id then tools_kit().stop("this heading has an agent and no ID. Release it") end
-  local held = plan and plan.refusal_of(place.id, place.path)
-  if held then tools_kit().stop(held) end
+  local function place_to_continue(now)
+    local place = here(now)
+    if not place.agent and not place.record then tools_kit().stop("this heading has no agent. Give it to one") end
+    if not place.id then tools_kit().stop("this heading has an agent and no ID. Release it") end
+    local held = plan and plan.refusal_of(place.id, place.path)
+    if held then tools_kit().stop(held) end
+    return place
+  end
+  local place = place_to_continue(ctx)
   with_session(ctx, place, "agent_continue", M.continue, function(own)
     local function added() return plan and plan.added_text(place.id, place.path, own ~= nil) end
-    take_up({ path = place.path, address = place.address, way = "continue", session = own and own.session,
-      origin = own and origin_words(own, place.path), added = added })
+    local target = { path = place.path, address = place.address, way = "continue", session = own and own.session,
+      origin = own and origin_words(own, place.path), added = added }
+    if not (own and place.record and place.record.phase == "finished") or plan and plan.is_current(place.id, place.path) then
+      return take_up(target)
+    end
+    local view = inspect(target)
+    if view.refused then tools_kit().stop(view.refused) end
+    tools_kit().ask(ctx, "agent_continue", { prompt = "Message for the agent (empty sends the whole heading): " }, function(text, now)
+      local later = place_to_continue(now)
+      if later.record ~= place.record or later.id ~= place.id then tools_kit().stop("the agent changed meanwhile, so nothing was sent") end
+      target.address, target.typed = later.address, text:find("%S") and vim.split(text, "\r?\n") or nil
+      take_up(target)
+    end)
   end)
 end
 

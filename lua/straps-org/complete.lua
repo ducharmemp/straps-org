@@ -3,8 +3,10 @@ local config = require("straps-org.config")
 local date = require("straps-org.date")
 local entities = require("straps-org.entities")
 local index = require("straps-org.index")
+local limits = require("straps-org.limits")
 local links = require("straps-org.links")
 local parse = require("straps-org.parse")
+local sessions = require("straps-org.sessions")
 local source = require("straps-org.source")
 
 local M = { triggers = { "#", "+", ":", "*", "/", "[", "\\", "<", "@", "{" } }
@@ -58,7 +60,8 @@ local OPTIONS = { toc = "table of contents", num = "numbers of headings", H = "d
     arch = "archived headings", ["|"] = "tables",
   ["*"] = "bold and italic text", tex = "LaTeX", inline = "code in the text" }
 local PROPERTIES = { ID = "names this heading for links", CUSTOM_ID = "a short name for links", CATEGORY = "category in the agenda",
-  AUTOSTART = "start an agent when SCHEDULED is due",
+  AUTOSTART = "start an agent when SCHEDULED is due", TOOLS = "tools that an agent can use here", MODEL = "model of the agent",
+    BUDGET = "most tokens for one agent", DEPENDS = "headings that must be done before", CHECK = "source block that checks the work",
   EFFORT = "planned time", ORDERED = "children are done in order",
   NOBLOCKING = "open children do not block", COOKIE_DATA = "what the counter counts", ARCHIVE = "where this heading is archived",
     LOGGING = "what is logged", LOG_INTO_DRAWER = "drawer of the log",
@@ -259,8 +262,45 @@ local function column_names(here)
   return vim.list_extend(counted(found), out)
 end
 
+local WORD_LISTS = { TOOLS = true, DEPENDS = true }
+
+function M.is_list(name) return WORD_LISTS[name:upper():gsub("%+$", "")] == true end
+
+local function tool_words()
+  if not sessions.tool_category("org_read") then return {} end
+  local out = {}
+  local without_lua = limits.lua_problem({ tools = { lua = true } }) ~= nil
+  local function add(word, category, about)
+    if category ~= "define" and not (category == "lua" and without_lua) then out[#out + 1] = { word = word, about = about } end
+  end
+  for _, kind in ipairs(sessions.categories()) do add(kind, kind, "kind of tools") end
+  for _, tool in ipairs(sessions.tool_names()) do add(tool.name, tool.category, tool.category) end
+  return out
+end
+
+local OWN_VALUES = {
+  TOOLS = tool_words,
+  MODEL = function() return listed(config.options().agents.models) end,
+  DEPENDS = function(here)
+    local out = { { word = "previous", about = "the task before this one" }, { word = "user", about = "your yes" } }
+    for _, heading in ipairs(here.outline.headings) do
+      local id = parse.property(parse.properties(here.outline, heading), "ID")
+      if id then out[#out + 1] = { word = id, about = links.plain(address.title(heading)) } end
+    end
+    return out
+  end,
+  CHECK = function(here)
+    local out = {}
+    for _, block in ipairs(source.blocks(here.outline, here.settings)) do
+      if block.name then out[#out + 1] = { word = block.name, about = "source block" } end
+    end
+    return out
+  end,
+}
+
 local function property_values(here, name)
   local upper, found = name:upper(), {}
+  if OWN_VALUES[upper] then return OWN_VALUES[upper](here) end
   each_property(here, function(each, value)
     each = each:upper()
     if each == upper .. "_ALL" then for word in value:gmatch("%S+") do found[word:gsub('^"(.*)"$', "%1")] = 1 end end
@@ -271,6 +311,17 @@ local function property_values(here, name)
   for _, word in ipairs(VALUES[upper] or {}) do found[word] = found[word] or 1 end
   if upper == "REPEAT_TO_STATE" then for state in pairs(here.settings.states) do found[state] = 1 end end
   return counted(found)
+end
+
+function M.values(here, name) return property_values(here, (name:gsub("%+$", ""))) end
+
+function M.names(here)
+  local out = vim.tbl_keys(PROPERTIES)
+  for name in pairs(property_counts(here.outline)) do
+    if not PROPERTIES[name] and not PROPERTIES[name:upper()] and not name:find("%+$") then out[#out + 1] = name end
+  end
+  table.sort(out)
+  return out
 end
 
 local function languages(here)
@@ -527,6 +578,10 @@ function M.context(here, line, row, col)
       end
       local name
       name, from, base = before:match("^%s*:([%w_-]+)%+?:%s+()(.*)$")
+      if name and M.is_list(name) then
+        local before_word, word = base:match("^(.-)([^%s,]*)$")
+        from, base = from + #before_word, word
+      end
       if name then return at(from - 1, function() return property_values(here, name) end, base) end
       return nil
     end

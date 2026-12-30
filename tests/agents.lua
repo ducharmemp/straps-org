@@ -37,6 +37,10 @@ _G.agents, _G.paths, _G.actions = require("straps-org.agents"), require("straps-
 _G.usual_quiet, _G.seen_by, agents.QUIET, agents.seen_by = agents.QUIET, agents.seen_by, 20, function() end
 _G.usual_stands, agents.STANDS = agents.STANDS, 20
 _G.requests, _G.replies, _G.ran = {}, {}, {}
+_G.prompted = 0
+function _G.usual_input(_, done) _G.prompted = _G.prompted + 1 done('') end
+vim.ui.input, _G.usual_choice = _G.usual_input, vim.ui.select
+_G.usual_states = vim.deepcopy(require('straps-org.config').options().agents.states)
 local function define(name, kind, source, more)
   registry.define(vim.tbl_extend("force", { name = name, kind = kind, source = source }, more or {}), { scope = "global" })
 end
@@ -5022,6 +5026,261 @@ test("after a move away and back, mo and mc use the session of the last run and 
   T.eq(true, M.question():find(("last used for \"Fix login\" in %s/%s"):format(M.folder, other), 1, true) ~= nil)
   M.key("n")
   no_list(M)
+end)
+
+local real_test = test
+
+local function test(name, body)
+  real_test(name, function(file)
+    local ok, problem = xpcall(body, debug.traceback, file)
+    N.lua("vim.ui.input, vim.ui.select = _G.usual_input, _G.usual_choice require('straps-org.config').options().agents.states = vim.deepcopy(_G.usual_states)")
+    if not ok then error(problem, 0) end
+  end)
+end
+
+local function row_of(name) return (N.question() or ""):match("State     ([^\n]*)") or name end
+
+test("the question says what happens to the state", function(file)
+  local SAYS, STAYS, CAN = "becomes REVIEW when the agent finishes, unless the state changes before", "is not changed when the agent finishes", ". The agent can set it"
+  local body = "* %s Fix\n:PROPERTIES:\n:ID: st\n%s:END:\n"
+  local with = "#+TODO: TODO REVIEW | DONE\n"
+  local function says(wanted, text)
+    N.open(file, text, text:find("^#") and 2 or 1)
+    N.act("assign")
+    N.ready()
+    T.eq({ text, wanted }, { text, row_of(false) })
+    N.key("n")
+  end
+  says(SAYS .. CAN, with .. body:format("TODO", ""))
+  says(STAYS .. CAN, body:format("TODO", ""))
+  says(SAYS, with .. body:format("TODO", ":TOOLS: org_read\n"))
+  says(SAYS .. CAN, with .. "* Fix\ntext")
+  says(SAYS .. CAN, with .. body:format("DONE", ""))
+  N.lua("local states = require('straps-org.config').options().agents.states states.done = 'DONE'")
+  says("becomes DONE when the agent finishes, unless the state changes before" .. CAN, with .. body:format("TODO", ""))
+  says(false, with .. "* TODO Fix\nDEADLINE: <2026-12-28 Mon +1w>\ntext")
+  says(false, with .. "* TODO Fix\nSCHEDULED: <2026-12-28 Mon +1w>\ntext")
+  N.lua("require('straps-org.config').options().agents.states.done = 'REVIEW'")
+  says(SAYS .. CAN, with .. "* TODO Fix\nDEADLINE: <2026-12-28 Mon +1w>\ntext")
+end)
+
+test("a finished agent gets a message without the text of the heading, or the whole heading", function(file)
+  local function input(code) N.lua("_G.prompted = 0 vim.ui.input = function(options, done) _G.prompted, _G.asked_for = _G.prompted + 1, options.prompt " .. code .. " end") end
+  local function sent() return N.lua("local m = requests[#requests].messages local c = m[#m].content return type(c) == 'string' and c or c[#c].text") end
+  N.open(file, ONE:format("cm1"))
+  N.give()
+  N.idle()
+  local count = N.lua("return #requests")
+  input("done(nil)")
+  N.act("continue")
+  T.eq({ false, 1, count }, { N.question(), N.lua("return prompted"), N.lua("return #requests") })
+  T.eq("Message for the agent (empty sends the whole heading): ", N.lua("return asked_for"))
+  input("done('Look again\\nat the button')")
+  N.act("continue")
+  N.ready()
+  local question = N.question()
+  T.eq({ true, true, nil }, { question:find("The heading's text is not sent again", 1, true) ~= nil,
+    question:find("Look again\nat the button", 1, true) ~= nil, question:find("does nothing", 1, true) })
+  N.yes()
+  N.idle()
+  T.eq(("This message is about the heading with the ID cm1 in the Org file %s.\n\nLook again\nat the button"):format(N.folder .. "/" .. file), sent())
+  T.eq("cm1", N.lua("local r = records.all()[1] return sessions.last_heading(r.session, 'cm1').id"))
+  input("done('  ')")
+  N.act("continue")
+  N.yes()
+  N.idle()
+  T.eq(true, sent():find("The button\ndoes nothing.", 1, true) ~= nil)
+  input("done('x')")
+  N.lua("local buf = records.all()[1].session require('straps.state').seed_user(buf, 'not sent yet')")
+  N.child.notices()
+  N.act("continue")
+  T.eq({ 0, false }, { N.lua("return prompted"), N.question() })
+  N.saw("holds text that you did not send")
+  N.lua("vim.ui.input = _G.usual_input")
+end)
+
+test("the last page of a question fills the window, and every text can be confirmed", function(file)
+  local function last_page()
+    for _ = 1, 60 do
+      N.ready()
+      if N.lua("return vim.wait(200, function() return vim.inspect(select(2, asked()).footer):find('show the rest', 1, true) == nil end, 5)") then break end
+      N.child.keys("y")
+      N.child.settle()
+    end
+    return N.lua([[
+      local win = asked()
+      vim.cmd("redraw")
+      local info, buf = vim.fn.getwininfo(win)[1], vim.api.nvim_win_get_buf(win)
+      local last = vim.api.nvim_buf_line_count(buf)
+      local cells = info.width - info.textoff
+      local cut = vim.api.nvim_win_call(win, vim.fn.winsaveview).skipcol / cells
+      local shown = vim.api.nvim_win_text_height(win, { start_row = info.topline - 1 }).all - cut
+      return { vim.fn.screenpos(win, last, 1).row > 0 and info.botline == last, shown == info.height }
+    ]])
+  end
+  for rest = 0, 7 do
+    N.open(file, "* TODO Fix login\n" .. ("line\n"):rep(60 + rest) .. "last")
+    N.act("assign")
+    T.eq({ rest, { true, true } }, { rest, last_page() })
+    N.key("n")
+  end
+  local child = dofile(vim.fs.dirname(vim.fs.abspath(arg[0])) .. "/child.lua").start(33, 18)
+  local wrong = {}
+  for _, each in ipairs({ { 33, 18, { 5, 0, 209, 39, 21, 23, 190, 208, 299 }, 4 }, { 62, 14, { 30, 267, 5, 0, 31, 2 }, 2 },
+    { 57, 16, { 38, 17, 245, 176, 375, 0, 34, 13, 41, 306, 13, 0, 10, 6, 12 }, 5 } }) do
+    child.lua([[
+      local columns, lines, sizes = ...
+      vim.o.columns, vim.o.lines = columns, lines
+      local agents = require("straps-org.agents")
+      agents.QUIET, agents.STANDS, _G.answered = 10, 5, nil
+      agents.question(vim.tbl_map(function(size) return { { (("word "):rep(80)):sub(1, size) } } end, sizes), { title = "T", does = "Does",
+        keys = { { "y", "yes", whole = true }, { "n", "no" } }, on_answer = function(key) _G.answered = key end })]], each[1], each[2], each[3])
+    local presses = 0
+    while presses < 30 and child.lua("return _G.answered == nil") do
+      vim.wait(100)
+      child.type("y")
+      presses = presses + 1
+    end
+    if presses ~= each[4] then wrong[#wrong + 1] = { each[1], presses } end
+  end
+  child.stop()
+  T.eq({}, wrong)
+  N.open(file, "* TODO Fix login\n" .. ("line\n"):rep(45) .. ("word "):rep(700))
+  N.act("assign")
+  T.eq(true, last_page()[2])
+  N.key("n")
+  for _, last in ipairs({ "\217\132\216\167", ("\217\132\216\167 "):rep(300), ("word "):rep(900) }) do
+    N.open(file, "* TODO Fix login\n" .. ("line\n"):rep(45) .. last)
+    N.act("assign")
+    N.yes()
+    T.eq({ false, 1 }, { N.question(), N.lua("return #records.all()") })
+    N.idle()
+    N.lua("for _, record in ipairs(records.all()) do records.close(record.session) end")
+  end
+end)
+
+test("a change of a limit says what holds now", function(file)
+  N.open(file, "* Parent\n:PROPERTIES:\n:TOOLS: org_read org_update\n:END:\n** TODO Fix", 5)
+  local function says(text, wanted)
+    N.child.notices()
+    N.lua([[
+      local text = ...
+      vim.ui.select = function(list, _, done) done(list[1]) end
+      vim.ui.input = function(_, done) done(text) end
+      actions.run("property")]], text)
+    T.eq({ text, { wanted } }, { text, N.child.notices() })
+  end
+  says("TOOLS org_read", "Org: Tools now: org_read")
+  says("TOOLS nonsense", 'Org: the value was written, and no agent can start here: "Fix": TOOLS has the unknown word nonsense')
+  says("TOOLS", "Org: Tools now: org_read, org_update")
+  says("BUDGET 500", "Org: Budget now: 500 tokens")
+  says("BUDGET", "Org: Budget now: no limit")
+  says("MODEL small", "Org: Model now: small")
+  says("MODEL", "Org: Model now: the one that Straps uses")
+  says("TOOLS exec", "Org: Tools now: none")
+  N.open(file, "* TODO Fix\n:PROPERTIES:\n:TOOLS: read\n:END:")
+  says("TOOLS", "Org: Tools now: all")
+  says("BUDGET 500", "Org: Budget now: 500 tokens")
+  N.lua("_G.old_words = require('straps-org.limits').words({ budget = 500 }, 'TOOLS')")
+  T.eq(true, N.lua("return old_words"):find("^Tools now: all except .*define$") ~= nil)
+  N.open(file, "* Parent\n:PROPERTIES:\n:TOOLS: org_read org_update\n:END:\n** TODO Fix", 5)
+  says("TOOLS org_read lua", "Org: Tools now: org_read")
+  N.open(file, "* TODO Fix")
+  N.child.notices()
+  N.lua("vim.ui.input = function(_, done) done('TOOLS org_read lua') end actions.run('property')")
+  N.saw("Org: the value was written, and no agent can start here: TOOLS allows lua")
+  N.lua("vim.ui.input = _G.usual_input")
+  local words = N.lua("local o = require('straps-org.draw').parsed(0).outline return vim.tbl_map(function(e) return e.word end, require('straps-org.complete').values({ outline = o, settings = o.settings, path = '' }, 'TOOLS'))")
+  for _, each in ipairs({ { "read", true }, { "org_update", true }, { "define", false }, { "lua", false } }) do
+    T.eq(each, { each[1], vim.list_contains(words, each[1]) })
+  end
+end)
+
+test("the state becomes what the question says", function(file)
+  local with = "#+TODO: TODO DOING REVIEW | DONE\n"
+  local function ends(name, state, wanted, before_end)
+    N.open(file, with .. ("* %s Fix\n:PROPERTIES:\n:ID: %s\n:END:"):format(state, name), 2)
+    N.lua("replies.any = { { hold = true } }")
+    N.act("assign")
+    N.ready()
+    T.eq({ name, "becomes REVIEW when the agent finishes, unless the state changes before. The agent can set it" }, { name, row_of(false) })
+    N.yes()
+    N.lua("vim.wait(1000, function() return next(held) ~= nil end, 5)")
+    if before_end then before_end() end
+    N.lua("for _, each in pairs(held) do each() end")
+    N.idle()
+    N.lua("vim.wait(60)")
+    N.has(file, "* " .. wanted .. " Fix")
+    N.lua("for _, record in ipairs(records.all()) do records.close(record.session) end replies.any = nil")
+  end
+  ends("se1", "TODO", "REVIEW")
+  ends("se2", "DONE", "REVIEW")
+  N.lua("local states = require('straps-org.config').options().agents.states states.running = 'DOING'")
+  ends("se3", "TODO", "REVIEW")
+  ends("se4", "TODO", "TODO", function()
+    N.child.at(2)
+    N.lua("actions.run('state', 'TODO') vim.cmd('silent write')")
+  end)
+end)
+
+test("a message is not sent after a release, and a waiting message is shown", function(file)
+  N.open(file, ONE:format("cm2"))
+  N.give()
+  N.idle()
+  local count = N.lua("return #requests")
+  N.lua("vim.ui.input = function(_, done) _G.later = done end")
+  N.act("continue")
+  N.act("release")
+  N.child.notices()
+  N.lua("later('Look again')")
+  T.eq(false, N.question())
+  N.saw("this heading has no agent")
+  N.lacks(file, ":AGENT:")
+  T.eq(count, N.lua("return #requests"))
+  N.open(file, ONE:format("cm4"))
+  N.give()
+  N.idle()
+  N.act("continue")
+  N.act("release")
+  N.give()
+  N.idle()
+  count = N.lua("return #requests")
+  N.child.notices()
+  N.lua("later('Look again')")
+  T.eq({ false, count }, { N.question(), N.lua("return #requests") })
+  N.saw("the agent changed meanwhile, so nothing was sent")
+  N.lua("vim.ui.input = _G.usual_input for _, record in ipairs(records.all()) do records.close(record.session) end")
+  N.open(file, ONE:format("cm3"))
+  local session = N.give()
+  N.idle()
+  N.lua("vim.b[...].straps_steering = { { text = 'from elsewhere', source = 'harness' } } vim.ui.input = function(_, done) done('Look again') end", session)
+  N.act("continue")
+  N.ready()
+  T.eq({ true, true }, { N.question():find("Messages wait in the session", 1, true) ~= nil, N.question():find("from elsewhere", 1, true) ~= nil })
+  N.key("n")
+  N.lua("vim.b[...].straps_steering = nil vim.ui.input = _G.usual_input", session)
+end)
+
+test("the row of a request has no relative number", function(file)
+  N.lua("require('straps').config.permission_mode = 'deferred' vim.go.number, vim.go.relativenumber = true, true")
+  N.open(file, ONE:format("rn1"))
+  N.lua("vim.wo.number, vim.wo.relativenumber, vim.wo.rightleft = true, true, false")
+  queue({ { calls = { { "ask" } } }, {} })
+  N.give()
+  N.lua("vim.wait(2500, function() return records.of_id('rn1').phase == 'waiting' end, 5) vim.wait(100)")
+  N.child.at(1)
+  local shown = N.child.screen()
+  local title, body
+  for row, line in ipairs(shown) do
+    title, body = line:find("Fix login", 1, true) and not title and row or title, line:find("The button", 1, true) and not body and row or body
+  end
+  if not (title and body) then error(table.concat(shown, "\n")) end
+  T.eq(true, body > title + 1)
+  T.eq("1", shown[body]:match("^%s*(%d+)"))
+  for row = title + 1, body - 1 do T.eq({ shown[row], nil }, { shown[row], shown[row]:match("^%s*(%d+)") }) end
+  N.act("stop")
+  N.idle()
+  N.lua("vim.go.number, vim.go.relativenumber = false, false vim.wo.number, vim.wo.relativenumber = false, false require('straps').config.permission_mode = nil")
 end)
 
 for _, each in ipairs(children) do each.stop() end

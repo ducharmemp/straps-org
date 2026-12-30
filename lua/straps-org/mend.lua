@@ -64,6 +64,7 @@ local function on_state(data)
   if data.repeated then return set(id, nil) end
   if not data.to or look.of({ state = data.to, done = data.done }) ~= "done" then return end
   set(id, vim.tbl_extend("force", failure, { seam = traits(outline, heading) }))
+  if data.buf then draw.touch(data.buf, id) end
 end
 
 function M.setup()

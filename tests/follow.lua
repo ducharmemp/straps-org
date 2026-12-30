@@ -370,7 +370,7 @@ test("a program behind another name is opened only after a question", function()
   end
   local opened = child.lua("return _G.opened")
   T.eq({ 4, 1 }, { child.lua("return _G.asked"), #opened })
-  T.eq(H.path("$HOME.pdf"), vim.uri_to_fname(opened[1]))
+  T.eq(H.path("$HOME.pdf"), require("straps-org.uri").to_fname(opened[1]))
 end)
 
 test("a slow search engine is stopped and a pipe is refused", function()

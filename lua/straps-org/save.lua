@@ -402,6 +402,11 @@ function M.checkpoint(buf)
   end
 end
 
+local function draw_now(buf)
+  local view = require("straps-org.view")
+  if view.is_attached(buf) then pcall(view.refresh, buf) end
+end
+
 function M.change(buf, new, options)
   buf, options = number_of(buf), options or {}
   local wrong = check_text(new) or type(options) ~= "table" and "the options are a table" or nil
@@ -430,6 +435,7 @@ function M.change(buf, new, options)
   end
   held.follow(options.rows, old, new)
   undo.start_step(buf)
+  draw_now(buf)
   if options.save == false or not plan.saves then return { saved = false, known = plan.known } end
   local baseline = baseline_of(buf)
   if not baseline then return undone(refusal("not_writable", "the buffer got another name during the edit")) end

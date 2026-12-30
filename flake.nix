@@ -2,11 +2,15 @@
   description = "straps-org — Org files in Neovim, drawn as straps, for you and the agents of straps.nvim";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+  inputs.neovim-nightly-overlay.url = "github:nix-community/neovim-nightly-overlay";
 
-  outputs = { self, nixpkgs }:
+  outputs = { self, nixpkgs, ... }@inputs:
     let
       systems = [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ];
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+      nightlyPackages = system: inputs.neovim-nightly-overlay.inputs.nixpkgs.legacyPackages.${system}.extend (_: _: {
+        neovim-unwrapped = inputs.neovim-nightly-overlay.packages.${system}.default;
+      });
 
       mkPlugin = pkgs: pkgs.vimUtils.buildVimPlugin {
         pname = "straps-org";
@@ -77,37 +81,45 @@
         default = pkgs.mkShell { packages = [ pkgs.neovim pkgs.poppler-utils ] ++ mkExportPrograms pkgs; };
       });
 
-      checks = forAllSystems (pkgs: {
-        nixvim-module = (import ./tests/nixvim-module.nix {
-          inherit pkgs;
-          modules = self.nixvimModules;
-          package = mkPlugin pkgs;
-          exportPrograms = mkExportPrograms pkgs;
-        }).check;
-        tests = pkgs.stdenvNoCC.mkDerivation {
-          name = "straps-org-tests";
-          src = self;
-          nativeBuildInputs = [ pkgs.neovim ];
-          dontBuild = true;
-          doCheck = true;
-          checkPhase = ''
-            export HOME=$TMPDIR/home
-            export XDG_DATA_HOME=$TMPDIR/data XDG_STATE_HOME=$TMPDIR/state XDG_CACHE_HOME=$TMPDIR/cache
-            export TZDIR=${pkgs.tzdata}/share/zoneinfo
-            export XDG_CONFIG_HOME=$TMPDIR/config XDG_RUNTIME_DIR=$TMPDIR/runtime
-            mkdir -p "$HOME" "$XDG_RUNTIME_DIR"
-            chmod 700 "$XDG_RUNTIME_DIR"
-            skip=" ${toString (suitesWithStraps ++ suitesWithTimes)} "
-            fail=0
-            for suite in $(grep -o 'or { .* }$' tests/run.lua | grep -o '"[a-z_]*"' | tr -d '"'); do
-              case "$skip" in *" $suite "*) continue ;; esac
-              echo "== $suite"
-              timeout 300 nvim --headless -u NONE -l tests/run.lua "$suite" || fail=1
-            done
-            [ "$fail" = 0 ]
-          '';
-          installPhase = "touch $out";
-        };
-      });
+      checks = nixpkgs.lib.genAttrs systems (system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          mkTests = pkgs: pkgs.stdenvNoCC.mkDerivation {
+            name = "straps-org-tests";
+            src = self;
+            nativeBuildInputs = [ pkgs.neovim ];
+            dontBuild = true;
+            doCheck = true;
+            checkPhase = ''
+              export HOME=$TMPDIR/home
+              export XDG_DATA_HOME=$TMPDIR/data XDG_STATE_HOME=$TMPDIR/state XDG_CACHE_HOME=$TMPDIR/cache
+              export TZDIR=${pkgs.tzdata}/share/zoneinfo
+              export XDG_CONFIG_HOME=$TMPDIR/config XDG_RUNTIME_DIR=$TMPDIR/runtime
+              mkdir -p "$HOME" "$XDG_RUNTIME_DIR"
+              chmod 700 "$XDG_RUNTIME_DIR"
+              skip=" ${toString (suitesWithStraps ++ suitesWithTimes)} "
+              fail=0
+              for suite in $(grep -o 'or { .* }$' tests/run.lua | grep -o '"[a-z_]*"' | tr -d '"'); do
+                case "$skip" in *" $suite "*) continue ;; esac
+                echo "== $suite"
+                timeout 300 nvim --headless -u NONE -l tests/run.lua "$suite" || fail=1
+              done
+              [ "$fail" = 0 ]
+            '';
+            installPhase = "touch $out";
+          };
+        in
+        {
+          nixvim-module = (import ./tests/nixvim-module.nix {
+            inherit pkgs;
+            modules = self.nixvimModules;
+            package = mkPlugin pkgs;
+            exportPrograms = mkExportPrograms pkgs;
+          }).check;
+          tests = mkTests pkgs;
+        }
+        // nixpkgs.lib.optionalAttrs (inputs.neovim-nightly-overlay.packages ? ${system}) {
+          tests-nightly = mkTests (nightlyPackages system);
+        });
     };
 }

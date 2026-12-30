@@ -3,6 +3,7 @@ local draw = require("straps-org.draw")
 local grid = require("straps-org.grid")
 local look = require("straps-org.look")
 local mirror = require("straps-org.mirror")
+local numbers = require("straps-org.numbers")
 local parse = require("straps-org.parse")
 local strap = require("straps-org.strap")
 
@@ -114,16 +115,10 @@ end
 
 function M.is_attached(buf) return attached[buf] ~= nil end
 
-local function numbers(win)
-  local wo = vim.wo[win]
-  if not wo.number and not wo.relativenumber then return "%s" end
-  return vim.v.virtnum == 0 and "%s%=%l " or "%s%= "
-end
-
 local function rail()
   local win = api.nvim_get_current_win()
   local buf = api.nvim_win_get_buf(win)
-  local lead = numbers(win)
+  local lead = numbers.column(win)
   if api.nvim_win_get_width(win) < draw.NARROW then return lead end
   local state, row, first = draw.parsed(buf), vim.v.lnum - 1, vim.v.virtnum == 0
   local heading = parse.at(state.outline, row)
@@ -262,6 +257,7 @@ local function forget(buf)
   draw.forget_buffer(buf)
   mirror.forget(buf)
   pcall(api.nvim_del_augroup_by_name, "StrapsOrgView" .. buf)
+  numbers.follow(next(attached) ~= nil)
 end
 
 local FUNCTIONS = { omnifunc = "v:lua.require'straps-org.complete'.omnifunc", formatexpr = "v:lua.require'straps-org.format'.formatexpr()" }
@@ -295,6 +291,7 @@ function M.attach(buf)
   if attached[buf] then return end
   local token = {}
   attached[buf] = token
+  numbers.follow(true)
   look.setup()
   require("straps-org.copies").attach(buf)
   vim.bo[buf].formatlistpat = [[^\s*\([-+]\|\w\+[.)]\)\s\+\|^\s\+\*\s\+]]

@@ -117,4 +117,18 @@ function M.notes(view)
     note.date and ("The newest is from %s. "):format(note.date) or "", view.id, drawer) }
 end
 
+local function moves_on(outline, heading)
+  local planning = parse.planning(outline, heading)
+  return vim.iter({ "scheduled", "deadline" }):any(function(name) return planning[name] ~= nil and date.repeats(planning[name]) end)
+end
+
+function M.state(view, word, keeps_state)
+  local text = "is not changed when the agent finishes"
+  if word and not keeps_state then
+    if view.outline.settings.states[word].done and moves_on(view.outline, view.heading) then return nil end
+    text = ("becomes %s when the agent finishes, unless the state changes before"):format(word)
+  end
+  return text .. (limits.permits(view.limits, "org_update") and ". The agent can set it" or "")
+end
+
 return M

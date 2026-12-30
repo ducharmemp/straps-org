@@ -2504,7 +2504,7 @@ test("a language server's rename keeps its other files when one Org file is take
     vim.bo.filetype = "org"
     local function change(path, row, text)
       local range = { start = { line = row, character = 0 }, ["end"] = { line = row + 1, character = 0 } }
-      return { [vim.uri_from_fname(path)] = { { range = range, newText = text .. "\n" } } }
+      return { [require("straps-org.uri").from_fname(path)] = { { range = range, newText = text .. "\n" } } }
     end
     local changes = vim.tbl_extend("error", change(a, 1, "* TODO Uno"), change(b, 4, ":TOOLS: exec"))
     local id = vim.lsp.start({ name = "rename", root_dir = folder, cmd = function()
@@ -2521,7 +2521,7 @@ test("a language server's rename keeps its other files when one Org file is take
     vim.cmd("filetype on")
     local result = use("rename_symbol", { path = a, line = 2, col = 8, new_name = "Uno" })
     vim.cmd("filetype off")
-    vim.lsp.stop_client(id, true)
+    vim.lsp.get_client_by_id(id):stop(true)
     return { was_loaded, result, content("org/rename_a.org"), content("org/rename_b.org") }
   ]=])
   T.eq({ 0, true, (LIMITED:gsub("TODO One", "TODO Uno")), LIMITED }, { out[1], out[2].failed, out[3], out[4] })
@@ -2874,7 +2874,7 @@ test("a change of a language server during a move is found before or after the n
         return { is_closing = function() return false end, terminate = function() end, notify = function() return true end,
           request = function(method, _, done)
             local answer = method == "initialize" and { capabilities = { workspace = { fileOperations = { willRename = { filters = {} } } } } }
-              or method == "workspace/willRenameFiles" and { changes = { [vim.uri_from_fname(b)] = edits } } or {}
+              or method == "workspace/willRenameFiles" and { changes = { [require("straps-org.uri").from_fname(b)] = edits } } or {}
             vim.schedule(function() done(nil, answer) end)
             return true, 1
           end }
@@ -2885,7 +2885,7 @@ test("a change of a language server during a move is found before or after the n
       vim.cmd("filetype on")
       local answers = use_all({ "move_file", { from = a, to = (a:gsub("_a%.org$", "_c.org")) } }, { "move_file", { from = b, to = to } })
       vim.cmd("filetype off")
-      vim.lsp.stop_client(id, true)
+      vim.lsp.get_client_by_id(id):stop(true)
       out[#out + 1] = { answers[1].failed, answers[2].failed, vim.fn.readfile(to)[3] or "none", notices }
     end
     return out

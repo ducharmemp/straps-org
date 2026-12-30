@@ -32,17 +32,31 @@ end
 
 local function row_now() return api.nvim_win_get_cursor(0)[1] - 1 end
 
-local function step(buf, by, from)
-  local row, last = from or row_now(), api.nvim_buf_line_count(buf) - 1
+local function step(buf, by, row, skips)
+  local last = api.nvim_buf_line_count(buf) - 1
   local edge = by > 0 and fn.foldclosedend(row + 1) or fn.foldclosed(row + 1)
   local target = (edge == -1 and row or edge - 1) + by
   while target >= 0 and target <= last do
-    local first, stop = draw.hidden(buf, target)
+    local first, stop
+    if skips then first, stop = draw.hidden(buf, target) end
     if not first or row >= first and row < stop then break end
     target = by > 0 and stop or first - 1
   end
   if target < 0 or target > last then return false end
   return target
+end
+
+function M.rows(win)
+  local buf, skips = api.nvim_win_get_buf(win), draw.width(win) >= draw.NARROW
+  return function(row, by)
+    local target = step(buf, by, row, skips)
+    local here = target and skips and actions.table_context({ buf = buf, win = win, row = target, col = 0 }) or nil
+    if not here then return target end
+    local after, is_closed = target, fn.foldclosed(target + 1) ~= -1
+    while not is_closed and here.model.rows[after - here.first + 1] and here.model.rows[after - here.first + 1].rule do after = after + by end
+    if after ~= target then target = step(buf, by, after - by, skips) end
+    return target, here
+  end
 end
 
 local held_column = {}
@@ -86,17 +100,11 @@ function M.vertical(by)
   local ctx = actions.context()
   local found = draw.width(0) >= draw.NARROW and actions.table_context(ctx) or nil
   local column, want = found and found.column, wanted_column(ctx.state.outline)
-  local last = api.nvim_buf_line_count(ctx.buf) - 1
+  local next_row = M.rows(ctx.win)
   for index = 1, count do
-    local target = step(ctx.buf, by)
-    local here = target and actions.table_context({ buf = ctx.buf, win = ctx.win, row = target, col = 0 })
-    if target and here then
-      column = column or grid.column_at(here.layout, want)
-      local row = target
-      while here.model.rows[row - here.first + 1] and here.model.rows[row - here.first + 1].rule do row = row + by end
-      if row ~= target then target = step(ctx.buf, by, row - by) end
-    end
-    if not target or target < 0 or target > last then
+    local target, here = next_row(row_now(), by)
+    if here then column = column or grid.column_at(here.layout, want) end
+    if not target then
       if index == 1 then feed(FAILING_KEY) end
       break
     end

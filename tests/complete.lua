@@ -381,3 +381,25 @@ test("the end of a drawer and a property never replace each other", function()
   child.at(6)
   becomes({ { "[[my_|bug:12][text]]", "my_bug:", "[[my_bug:12][text]]" } })
 end)
+
+test("limits, waits and checks are offered in the drawer", function()
+  H.begin({ ["a.org"] = "#+NAME: tests\n#+begin_src sh\ntrue\n#+end_src\n* TODO Alpha\n:PROPERTIES:\n:ID: a1\n:END:\n" }, "{ agents = { models = { 'small' } } }")
+  H.edit("a.org")
+  child.lua([[
+    _G.first = nil
+    local sessions = require("straps-org.sessions")
+    _G.kept = { sessions.tool_category, sessions.tool_names }
+    sessions.tool_category = function() return "read" end
+    sessions.tool_names = function() return { { name = "org_read", category = "read" }, { name = "defines", category = "define" } } end]])
+  local ok, problem = xpcall(function()
+    local above = { "* TODO B", ":PROPERTIES:" }
+    gives(":TOO", 0, { ":TOOLS: " }, above)
+    local tools = gives(":TOOLS: read, org", 14, { "org_read" }, above)
+    T.eq(false, vim.list_contains(tools, "defines"))
+    T.eq({ "small" }, gives(":MODEL: ", 8, {}, above))
+    gives(":DEPENDS: user ", 15, { "previous", "user", "a1" }, above)
+    T.eq({ "tests" }, gives(":CHECK: te", 8, {}, above))
+  end, debug.traceback)
+  child.lua("local sessions = require('straps-org.sessions') sessions.tool_category, sessions.tool_names = unpack(_G.kept)")
+  if not ok then error(problem, 0) end
+end)

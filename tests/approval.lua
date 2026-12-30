@@ -547,8 +547,7 @@ T.test("checkhealth counts the approved headings and names why no run could star
   N.press("a")
   N.wait("return approval.of('one') ~= nil")
   local function health()
-    N.lua("vim.cmd('checkhealth straps-org')")
-    local text = N.lua("return table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), '\\n')")
+    local text = N.health()
     N.lua("vim.cmd('bwipeout!')")
     return text
   end

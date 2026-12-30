@@ -46,7 +46,7 @@ end
 local function ask(method, row, col, more)
   return child.lua([[
     local method, row, col, more = ...
-    local params = vim.tbl_extend("force", { textDocument = { uri = vim.uri_from_bufnr(0) }, position = { line = row, character = col } }, more)
+    local params = vim.tbl_extend("force", { textDocument = { uri = require("straps-org.uri").from_buf(0) }, position = { line = row, character = col } }, more)
     local answer = vim.lsp.get_clients({ bufnr = 0, name = "straps-org" })[1]:request_sync(method, params, 5000, 0)
     return { answer.result or false, answer.err and answer.err.message or false }
   ]], method, row or 0, col or 0, more or vim.empty_dict())
@@ -159,7 +159,7 @@ for method, case in pairs({ ["textDocument/hover"] = { 1, 4, "in the far file" }
 end
 
 both("the server for a file that is not open", function(is_stuck)
-  local got = ask("textDocument/documentSymbol", 0, 0, { textDocument = { uri = vim.uri_from_fname(H.path("z.org")) } })
+  local got = ask("textDocument/documentSymbol", 0, 0, { textDocument = { uri = require("straps-org.uri").from_fname(H.path("z.org")) } })
   T.eq({ is_stuck and 0 or 2, is_stuck and NOT_READ or false }, { got[1] and #got[1] or 0, got[2] })
 end)
 

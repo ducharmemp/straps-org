@@ -325,7 +325,7 @@ with_time("every place counts archived headings and running clocks, and no headi
   H.edit("a.org")
   local got = { status = child.lua("return require('straps-org.clock').status()"), strap = table.concat(child.screen(), "\n"):match(" All [^\n]-● (%d+:%d%d)") }
   got.hover = child.lua([[
-    return vim.lsp.buf_request_sync(0, "textDocument/hover", { textDocument = { uri = vim.uri_from_bufnr(0) },
+    return vim.lsp.buf_request_sync(0, "textDocument/hover", { textDocument = { uri = require("straps-org.uri").from_buf(0) },
       position = { line = 0, character = 3 } }, 3000)
   ]])
   got.hover = vim.inspect(got.hover):match("Worked%*%* (%d+:%d%d)")

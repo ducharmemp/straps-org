@@ -70,6 +70,8 @@ The files in `scripts/` make or check stored data. No suite and no flake check r
 
 `nix flake check path:. --no-write-lock-file` builds the plugin, evaluates the Nixvim module, and runs the suites that `tests/run.lua` lists, except `speed` and the suites that use a Straps checkout, `save` included. The check provides Neovim and none of the export programs. `.github/workflows/ci.yml` runs `nix flake check` on each push and pull request.
 
+The `tests-nightly` check runs the same tests on the Neovim nightly that `flake.lock` pins, on every system except `x86_64-darwin`. A weekly CI run uses the newest nightly.
+
 The `nixvim-module` check evaluates the module with a small set of options. It does not evaluate a complete Nixvim configuration.
 
 ## Documentation

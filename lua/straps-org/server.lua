@@ -11,6 +11,7 @@ local parse = require("straps-org.parse")
 local paths = require("straps-org.paths")
 local query = require("straps-org.query")
 local source = require("straps-org.source")
+local uris = require("straps-org.uri")
 
 local M = {}
 local api = vim.api
@@ -26,7 +27,7 @@ local function fail_aloud(message)
 end
 
 local function entry_of(uri)
-  local path = vim.uri_to_fname(uri)
+  local path = uris.to_fname(uri)
   local entry = index.get(path)
   if entry then return entry end
   local buf = vim.fn.bufexists(path) == 1 and vim.fn.bufadd(path)
@@ -43,7 +44,7 @@ local function range(row, first, last_row, last) return { start = { line = row, 
 
 local function line_range(outline, row) return range(row, 0, row, #(outline.lines[row + 1] or "")) end
 
-local function location(entry, row) return { uri = vim.uri_from_fname(entry.path), range = line_range(entry.outline, row) } end
+local function location(entry, row) return { uri = uris.from_fname(entry.path), range = line_range(entry.outline, row) } end
 
 local function covers(link, row, col)
   return (row > link.row or row == link.row and col >= link.column) and (row < link.last_row or row == link.last_row
@@ -150,7 +151,7 @@ local function references(entry, row, col, with_own)
     local wanted = whole_file and each.target.row == nil or not whole_file and each.target.row == target_row
     if name and wanted then wanted = links.normal((links.destination(each.link) or {}).search or "") == links.normal(name) end
     if wanted then
-      out[#out + 1] = { uri = vim.uri_from_fname(each.path), range = range(each.link.row, each.link.column, each.link.last_row,
+      out[#out + 1] = { uri = uris.from_fname(each.path), range = range(each.link.row, each.link.column, each.link.last_row,
         each.link.last_column) }
     end
   end
@@ -503,7 +504,7 @@ local function rename(entry, row, name)
     if retitled[each.target.row] and search ~= "" and search:sub(1, 1) ~= "#" then left = left + 1 end
   end
   local out = {}
-  for path, edits in pairs(changes) do out[vim.uri_from_fname(path)] = edits end
+  for path, edits in pairs(changes) do out[uris.from_fname(path)] = edits end
   if left > 0 then messages.answer(("Org: %d %s to the old name and could not be changed"):format(left, left == 1 and "link still leads"
     or "links still lead")) end
   return { changes = out }
@@ -586,7 +587,7 @@ local ANSWERS = {
     if unread and target and not target.entry and (target.missing or target.unknown) then fail_aloud(unread) end
     if not link or not target or target.missing then return nil end
     if target.entry then return location(target.entry, target.row or 0) end
-    return target.path and vim.uv.fs_stat(target.path) and { uri = vim.uri_from_fname(target.path), range = range(0, 0, 0, 0) } or nil
+    return target.path and vim.uv.fs_stat(target.path) and { uri = uris.from_fname(target.path), range = range(0, 0, 0, 0) } or nil
   end,
   ["textDocument/references"] = function(params)
     local entry, row, col = at(params)
@@ -602,7 +603,7 @@ local ANSWERS = {
     return found and { range = range(row, found.first, row, found.last), placeholder = found.old } or nil
   end,
   ["textDocument/rename"] = function(params)
-    local buf = vim.uri_to_bufnr(params.textDocument.uri)
+    local buf = uris.to_buf(params.textDocument.uri)
     local before = lines_of(buf)
     read_changed_files()
     local unread = index.unread()
@@ -614,7 +615,7 @@ local ANSWERS = {
     return rename(entry, row, params.newName)
   end,
   ["textDocument/completion"] = function(params)
-    local buf = vim.uri_to_bufnr(params.textDocument.uri)
+    local buf = uris.to_buf(params.textDocument.uri)
     return { isIncomplete = true, items = api.nvim_buf_is_loaded(buf) and require("straps-org.complete").edits(buf, params.position.line,
       params.position.character) or {} }
   end,

@@ -37,8 +37,8 @@ local function begin(line, more)
   H.edit("a.org", line or 3)
   child.lua([[
     _G.b, _G.answer, _G.changed = vim.api.nvim_get_current_buf(), nil, nil
-    vim.ui.input = function(_, done) _G.answer = done end
-    vim.ui.select = function(_, _, done) _G.answer = done end
+    vim.ui.input = function(options, done) _G.asked_with, _G.answer = options, done end
+    vim.ui.select = function(list, _, done) _G.list, _G.answer = list, done end
     function _G.change(code)
       local b = _G.b
       loadstring("local b = ... " .. code)(b)
@@ -50,6 +50,12 @@ end
 
 local function change(name) child.lua("_G.change(...)", CHANGES[name]) end
 local function answer(text) child.lua("_G.answer(...)", text) end
+
+local function prompt(key)
+  child.keys(key)
+  H.settle()
+  if key == ",p" then child.lua("_G.answer(_G.list[1])") end
+end
 
 local function in_menu(name, key)
   child.lua("local code = ... vim.defer_fn(function() _G.change(code) end, 60)", CHANGES[name])
@@ -210,8 +216,7 @@ test("an answer writes nothing if its heading changed while the question was ope
       for _, each in ipairs(REPLACE) do
         begin()
         if place == "agenda" then agenda("B") end
-        child.keys(each[1])
-        H.settle()
+        prompt(each[1])
         change(name)
         answer(each[2])
         unchanged(message)
@@ -220,7 +225,7 @@ test("an answer writes nothing if its heading changed while the question was ope
   end
   for _, each in ipairs(REPLACE) do
     begin()
-    child.keys(each[1])
+    prompt(each[1])
     change("above")
     answer(each[2])
     T.eq({}, child.notices())
@@ -463,7 +468,7 @@ local function open(text, line)
   child.lua([[
     _G.b, _G.answer = vim.api.nvim_get_current_buf(), nil
     vim.ui.input = function(_, done) _G.answer = done end
-    vim.ui.select = function(_, _, done) _G.answer = done end]])
+    vim.ui.select = function(list, _, done) _G.list, _G.answer = list, done end]])
   child.notices()
 end
 
@@ -629,7 +634,7 @@ test("only the value that the answer replaces must be the one that was shown", f
     { ",p", other, "size 5" }, { ",,", typed, "B", "* WAIT [#B] A" }, { ",we", other, "2:00", ":EFFORT: 2:00" },
     { ",we", "vim.api.nvim_buf_set_lines(b, 5, 5, true, { ':EFFORT: 9:00' })", "3:00" } }) do
     open(text, 2)
-    child.keys(each[1])
+    prompt(each[1])
     run(each[2])
     answer(each[3])
     H.settle()
@@ -1143,4 +1148,79 @@ test("the message about lost marks waits, and a refusal of the agenda comes at o
   child.keys("m")
   T.eq({ "show", 1 }, child.kind("1 mark is gone", function() change("delete") end))
   T.eq({ "answer", 1 }, child.kind("this view has no days", function() child.keys("f") end))
+end)
+
+test("one message tells about a limit that was set at several headings", function()
+  begin()
+  agenda("B")
+  child.keys("*")
+  child.keys(",p")
+  H.settle()
+  child.lua([[
+    local sessions = require("straps-org.sessions")
+    _G.category = sessions.tool_category
+    sessions.tool_category = function() return "read" end]])
+  T.eq(true, child.lua("return _G.asked_with.completion"):find("customlist", 1, true) ~= nil)
+  answer("BUDGET nonsense")
+  H.settle()
+  local count = select(2, table.concat(file(), "\n"):gsub(":BUDGET: nonsense", ""))
+  T.eq({ true, { ("Org: BUDGET written at %d headings, and %d of them have a problem with their limits"):format(count, count) } }, { count > 1, child.notices() })
+  child.keys(",p")
+  H.settle()
+  answer("BUDGET")
+  H.settle()
+  T.eq({ ("Org: BUDGET removed at %d headings"):format(count) }, child.notices())
+  child.keys(",p")
+  H.settle()
+  answer("BUDGET")
+  H.settle()
+  T.eq({}, child.notices())
+  child.lua("require('straps-org.sessions').tool_category = _G.category")
+  child.keys(",p")
+  H.settle()
+  answer("BUDGET 5")
+  H.settle()
+  T.eq({ "Org: BUDGET was written and not checked, because Straps is missing or not set up" }, child.notices())
+end)
+
+test("marked headings with the same title and no ID get a property without a message", function()
+  open("* TODO Same\n* TODO Same", 1)
+  child.keys(":Org tasks<CR>")
+  H.settle()
+  child.keys("*")
+  child.keys(",p")
+  H.settle()
+  answer("Cost 5")
+  H.settle()
+  T.eq({ 2, {} }, { select(2, table.concat(file(), "\n"):gsub(":Cost: 5", "")), child.notices() })
+  child.keys(",p")
+  H.settle()
+  answer("BUDGET 5")
+  H.settle()
+  T.eq({ "Org: BUDGET was written and not checked, because Straps is missing or not set up" }, child.notices())
+end)
+
+test("a limit that could not be written is not counted", function()
+  child.lua("local sessions = require('straps-org.sessions') _G.category = sessions.tool_category sessions.tool_category = function() return 'read' end")
+  local function told(text, key, value)
+    open(text, 1)
+    child.keys(":Org tasks<CR>")
+    H.settle()
+    child.notices()
+    child.lua("vim.fn.search(' One')")
+    child.keys(key)
+    child.keys(",p")
+    H.settle()
+    answer(value)
+    H.settle()
+    return child.notices()
+  end
+  local ok, problem = xpcall(function()
+    T.eq({ "Org: Budget now: 5 tokens" }, told("* TODO One", "m", "BUDGET 5"))
+    local two = "* TODO One\n:PROPERTIES:\n:TOOLS+: read\n:END:\n* TODO Two\n:PROPERTIES:\n:TOOLS+: read\n:END:"
+    local found = told(two, "*", "TOOLS+ read")
+    T.eq({ 2, nil }, { #found, table.concat(found):find("written at", 1, true) })
+  end, debug.traceback)
+  child.lua("require('straps-org.sessions').tool_category = _G.category")
+  if not ok then error(problem, 0) end
 end)

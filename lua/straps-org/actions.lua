@@ -127,7 +127,7 @@ local REPLACED = {
   effort = function(ctx) return own_property(ctx, "EFFORT") or "" end,
   property = function(ctx, text)
     local name = property_named(text or "")
-    return name ~= "" and own_property(ctx, name) or ""
+    return require("straps-org.property_question").written_lines(ctx, name)
   end,
 }
 
@@ -422,7 +422,9 @@ define("property", { "p" }, "set a property", function(ctx, value)
     set(now, { properties = { { name = name, value = content ~= "" and content or false } } })
   end
   if value then return use(value, ctx) end
-  ask(ctx, "property", { prompt = "Property (NAME value, no value removes it): " }, use)
+  local tools = { say = say, ask = ask, set = set, need_heading = need_heading, property_named = property_named,
+    changed_message = changed_message }
+  require("straps-org.property_question").ask(tools, ctx, own_property)
 end)
 
 define("note", { "n" }, "add a note", function(ctx, value)
@@ -1038,7 +1040,7 @@ function M.run_times(name, count)
   end
 end
 
-M.toggle_box = toggle_box
+M.toggle_box, M.property_named = toggle_box, property_named
 
 local kit = { define = define, keep_details = keep_details, say = say, show = show, stop = stop, ask = ask, hold = hold,
   at = at, go = go, context = context, need_heading = need_heading, request = request,

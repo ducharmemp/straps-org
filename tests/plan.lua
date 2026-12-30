@@ -2496,4 +2496,21 @@ T.test("a plan goes on after an event came while its message waited for Enter", 
   shown.started("e2")
 end)
 
+test("the question says that a done step keeps its state, and says nothing about it for the steps of a plan", function(file, done, id)
+  N.open(file, "#+TODO: TODO REVIEW | DONE\n" .. three(id))
+  N.to(id("a"))
+  N.act("agent_plan")
+  T.eq(nil, N.question():find("State  ", 1, true))
+  N.yes()
+  N.shows(id("a"), "◆ ended without DONE: mo opens the session")
+  by_program(id("a"), "DONE")
+  N.shows(id("a"), "◆ DONE, not set by you or its agent: mp shows the rest")
+  N.to(id("a"))
+  N.act("agent_release")
+  N.to(id("a"))
+  N.act("agent_assign")
+  T.eq(true, N.question():find("State     is not changed when the agent finishes", 1, true) ~= nil)
+  N.key("n")
+end)
+
 for _, each in ipairs(children) do each.stop() end

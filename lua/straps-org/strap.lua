@@ -250,8 +250,18 @@ function M.line(facts, from, room, width, places)
   return out
 end
 
+function M.last_agent(facts, room)
+  if not facts.last_agent then return {} end
+  local out = { { "  last agent " .. cinch.short_name(facts.last_agent, facts.title), "StrapsOrgDim" } }
+  return width_of(out) <= room and out or {}
+end
+
 function M.heading(facts, from, width, tail, places)
   tail = tail or M.tail(facts, false, width - from)
+  if facts.last_agent then
+    local least_line = #facts.marks > 0 and 3 * #facts.marks + 3 or 3
+    tail = vim.list_extend(vim.list_slice(tail), M.last_agent(facts, width - from - width_of(tail) - least_line))
+  end
   return vim.list_extend(M.line(facts, from, width - from - width_of(tail), width, places), tail)
 end
 
