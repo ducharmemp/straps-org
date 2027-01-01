@@ -43,7 +43,7 @@ local function with_child(name, with_straps, body)
   end)
 end
 
-local READY = { guard = true, names = 3, events = 4 }
+local READY = { guard = true, names = 3, events = 5 }
 
 local function is_ready(state, own)
   T.eq(READY, { guard = state.guard, names = state.names, events = state.events })

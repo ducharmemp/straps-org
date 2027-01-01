@@ -15,7 +15,7 @@ for _, name in ipairs({ "data", "state", "cache", "config" }) do
   assert(vim.startswith(vim.fn.stdpath(name), private), "the tests must not reach the folders of the user")
 end
 
-local names = arg[1] and { arg[1] } or { "config", "setup", "date", "inline", "parse", "paths", "change", "structure", "request", "lists", "logbook", "address", "batch", "transfer", "disk", "save", "edit", "refile", "links", "index", "table", "when", "draw", "view", "mirror", "query", "agenda", "clock", "capture", "follow", "source", "export", "complete", "remind", "api", "format", "server", "insert", "limits", "records", "docs", "sessions", "share", "share_model", "tools", "agents", "lanes", "run_blocks", "chords", "unread", "messages", "copies", "frames", "motion", "decimal", "tblfm", "formulas", "columns", "answers", "tutorial", "depends", "plan", "schedule", "schedule_system", "approval", "schedule_run", "checks", "tutorial_agents", "speed" }
+local names = arg[1] and { arg[1] } or { "config", "setup", "date", "inline", "parse", "paths", "change", "structure", "request", "lists", "logbook", "address", "batch", "transfer", "disk", "save", "edit", "refile", "links", "index", "table", "when", "draw", "view", "mirror", "query", "agenda", "clock", "capture", "follow", "source", "export", "complete", "remind", "api", "format", "server", "insert", "limits", "records", "docs", "sessions", "share", "share_model", "tools", "agents", "lanes", "run_blocks", "chords", "unread", "messages", "copies", "frames", "motion", "decimal", "tblfm", "formulas", "columns", "answers", "tutorial", "depends", "plan", "schedule", "schedule_system", "approval", "schedule_run", "checks", "tutorial_agents", "child_neovim", "speed" }
 local passed, failed, left_out = 0, 0, 0
 
 local T = {}

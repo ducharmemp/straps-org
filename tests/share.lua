@@ -704,7 +704,7 @@ test("two agents that wake each other stop at the limit", function()
     local before, started = count, 0
     for _ = 1, 5 do settle() end
     for _, each in ipairs(sent) do if each.how == "started" then started = started + 1 end end
-    return { before == count, vim.b[one].straps_watch_wakes, vim.b[two].straps_watch_wakes, started }
+    return { before == count, sessions.notices_sent(one), sessions.notices_sent(two), started }
   ]=])
   T.eq({ true, 5, 5, 10 }, out)
 end)

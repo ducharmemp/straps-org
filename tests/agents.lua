@@ -3977,41 +3977,68 @@ test("the text for the agent leaves out the logbook and the plugin's own propert
   N.has(file, ":AGENT_REQUESTS: 2")
 end)
 
-test("messages that wait in the session are in the question with their source", function(file)
-  for _, how in ipairs({ "stop", "fail" }) do
-    N.open(file, ONE:format("qm" .. how))
-    queue({ hold({ fail = how == "fail" or nil }), {}, {} })
-    N.give()
-    started()
-    local session = N.lua("return records.of_id(...).session", "qm" .. how)
-    N.lua([[
-      local session = ...
-      assert(sessions.notify(session, "NOTICE one\nsecond line", { wake = true }) == "steer")
-      assert(registry.try_call("fn.session_notify", session, "CHILD says", { source = "agent" }) == "steer")
-      assert(loop.steer(session, "PHONE says", { quiet = true, phone = true }))
-    ]], session)
-    if how == "fail" then let_go() else N.act("stop") end
-    N.idle()
-    N.act("continue")
-    N.ready()
-    local shown = N.question()
-    T.eq({ how, true, true }, { how, shown:find("Messages wait in the session", 1, true) ~= nil, shown:find("does nothing.\n\n"
-      .. " Waiting message 1, from Straps or a plugin, 2 lines:\nNOTICE one\nsecond line\n\n Waiting message 2, from another agent, 1 line:\nCHILD says\n\n"
-      .. " Waiting message 3, from your phone, 1 line:\nPHONE says", 1, true) ~= nil })
-    N.lua("local s = ... local q = vim.b[s].straps_steering q[#q + 1] = { text = 'LATE one', source = 'agent' } vim.b[s].straps_steering = q", session)
-    local count_before = N.lua("return #requests")
-    N.yes()
-    T.eq(count_before, N.lua("return #requests"))
-    N.ready()
-    T.eq({ true, true }, { N.question():find("changed since the question", 1, true) ~= nil, N.question():find("LATE one", 1, true) ~= nil })
-    N.yes()
-    N.idle()
-    for _, part in ipairs({ "NOTICE one\nsecond line", "CHILD says", "PHONE says", "LATE one" }) do T.eq(true, sent_text():find(part, 1, true) ~= nil) end
-    N.act("continue")
-    N.ready()
-    T.eq(nil, N.question():find("Waiting message", 1, true))
-    N.key("n")
+local function steer_three(session)
+  N.lua([[
+    local session = ...
+    assert(sessions.notify(session, "NOTICE one\nsecond line", { wake = true }) == "steer")
+    assert(registry.try_call("fn.session_notify", session, "CHILD says", { source = "agent" }) == "steer")
+    assert(loop.steer(session, "PHONE says", { quiet = true, phone = true }))
+  ]], session)
+end
+
+test("messages of a stopped session are in the question: those in its text, and those that wait with their source", function(file)
+  N.open(file, ONE:format("qmstop"))
+  queue({ hold(), {}, {} })
+  N.give()
+  started()
+  local session = N.lua("return records.of_id(...).session", "qmstop")
+  steer_three(session)
+  N.act("stop")
+  N.idle()
+  N.act("continue")
+  N.ready()
+  local shown = N.question()
+  local unanswered = shown:match("This text is in the session without an answer(.-)This text is sent") or ""
+  T.eq({ true, true, true, true }, {
+    unanswered:find("NOTICE one\nsecond line", 1, true) ~= nil, unanswered:find("CHILD says", 1, true) ~= nil,
+    shown:find("Messages wait in the session", 1, true) ~= nil,
+    shown:find("does nothing.\n\n Waiting message 1, from your phone, 1 line:\nPHONE says", 1, true) ~= nil,
+  })
+  N.lua("local s = ... local q = vim.b[s].straps_steering q[#q + 1] = { text = 'LATE one', source = 'agent' } "
+    .. "vim.b[s].straps_steering = q", session)
+  local count_before = N.lua("return #requests")
+  N.yes()
+  T.eq(count_before, N.lua("return #requests"))
+  N.ready()
+  T.eq({ true, true }, { N.question():find("changed since the question", 1, true) ~= nil,
+    N.question():find("Waiting message 2, from another agent, 1 line:\nLATE one", 1, true) ~= nil })
+  N.yes()
+  N.idle()
+  for _, part in ipairs({ "NOTICE one\nsecond line", "CHILD says", "PHONE says", "LATE one" }) do
+    T.eq(true, sent_text():find(part, 1, true) ~= nil)
   end
+  N.act("continue")
+  N.ready()
+  T.eq(nil, N.question():find("Waiting message", 1, true))
+  N.key("n")
+end)
+
+test("messages that wait when a run fails go out with one more run, and the next question does not list them", function(file)
+  N.open(file, ONE:format("qmfail"))
+  queue({ hold({ fail = true }), {}, {} })
+  N.give()
+  started()
+  steer_three(N.lua("return records.of_id(...).session", "qmfail"))
+  local count_before = N.lua("return #requests")
+  let_go()
+  N.lua("local count = ... vim.wait(3000, function() return #requests > count end, 5)", count_before)
+  N.idle()
+  T.eq(count_before + 1, N.lua("return #requests"))
+  for _, part in ipairs({ "NOTICE one\nsecond line", "CHILD says", "PHONE says" }) do T.eq(true, sent_text():find(part, 1, true) ~= nil) end
+  N.act("continue")
+  N.ready()
+  T.eq(nil, N.question():find("Waiting message", 1, true))
+  N.key("n")
 end)
 
 test("a message that arrives between yes and the run stops the run before a request", function(file)

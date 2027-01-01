@@ -2,6 +2,7 @@ local T = ...
 local complete = require("straps-org.complete")
 local H = dofile(vim.fs.dirname(vim.fs.abspath(arg[0])) .. "/org.lua").start(T, 100, 40)
 local child, test = H.child, H.test
+local YEAR = os.date("%Y")
 
 local FILES = {
   ["a.org"] = table.concat({ "#+todo: OPEN WAIT | DONE GONE", "#+tags: home work", "#+link: bug https://b/%s", "#+macro: hi hello", "* OPEN First [x] :home:", ":PROPERTIES:", ":CUSTOM_ID: one",
@@ -100,14 +101,14 @@ test("words that do not belong to an item stay", function()
   for before, after in pairs({ ["* |API design"] = "* DONE API design", ["* T|ODO x"] = "* TODO x", ["* Fix [#|Buy milk"] = "* Fix [#A] Buy milk",
     ["* Fix :|login bug"] = "* Fix :home:login bug", ["* X :ho|mé:"] = "* X :home:", ["#+ti|hello world"] = "#+title: hello world", ["#+ti|tle: x"] = "#+title: x",
     ["#+begin_src l|ua"] = "#+begin_src lua", ["* Fix :|login: bug"] = "* Fix :home:login: bug", ["* X :home:|work:"] = "* X :home:home:work:",
-    ["* X :ho|me:work:"] = "* X :home:work:", ["#+begin_s|rc lua"] = "#+begin_src lua", ["see <2026|-01-01 10:00>"] = os.date("see <%Y-%m-%d %a 10:00>"),
+    ["* X :ho|me:work:"] = "* X :home:work:", ["#+begin_s|rc lua"] = "#+begin_src lua", ["see <" .. YEAR .. "|-01-01 10:00>"] = os.date("see <%Y-%m-%d %a 10:00>"),
     ["#+startup: sho|wall"] = "#+startup: showall", ["#+ti|Meeting: budget"] = "#+title: Meeting: budget",
     ["#+include: \"a.|org::*Bee\" :lines \"1-3\""] = "#+include: \"a.org::*Bee\" :lines \"1-3\"", ["#+options: to|c:nil"] = "#+options: toc:nil",
-    ["see <2026|-01-01 .+1d>"] = os.date("see <%Y-%m-%d %a .+1d>"), ["see <2026|-01-01 Do. 10:00>"] = os.date("see <%Y-%m-%d %a 10:00>"),
+    ["see <" .. YEAR .. "|-01-01 .+1d>"] = os.date("see <%Y-%m-%d %a .+1d>"), ["see <" .. YEAR .. "|-01-01 Do. 10:00>"] = os.date("see <%Y-%m-%d %a 10:00>"),
     ["[[*Sec|ond :: x]]"] = "[[*Second]]", ["#+options: |toc:nil"] = "#+options: *:toc:nil", ["#+header|s: :var x=1"] = "#+header: :var x=1",
-    ["see <2026|-01-01 q.fei 10:00>"] = os.date("see <%Y-%m-%d %a 10:00>"), [":PRO|PERTIES:"] = ":PROPERTIES:", ["{{{|see(1) for"] = "{{{author}}}see(1) for",
+    ["see <" .. YEAR .. "|-01-01 q.fei 10:00>"] = os.date("see <%Y-%m-%d %a 10:00>"), [":PRO|PERTIES:"] = ":PROPERTIES:", ["{{{|see(1) for"] = "{{{author}}}see(1) for",
     ["[[*Sec|ond \\[x\\]]]"] = "[[*Second]]", ["x \\alp|ha"] = "x \\alpha", ["{{{ti|m(1)}}}"] = "{{{time(1)}}}",
-    ["see <2026|-01-01 Thu 10:00 +1w>"] = os.date("see <%Y-%m-%d %a 10:00 +1w>") }) do
+    ["see <" .. YEAR .. "|-01-01 Thu 10:00 +1w>"] = os.date("see <%Y-%m-%d %a 10:00 +1w>") }) do
     local got = child.lua([[local line, col = ...
       vim.api.nvim_buf_set_lines(0, 2, 3, false, { line })
       local edit = require("straps-org.complete").edits(0, 2, col)[1].textEdit
@@ -361,7 +362,7 @@ test("a time or a repeater that touches the weekday stays", function()
   H.edit("a.org", 2)
   for before, tail in pairs({ ["Thu+1w"] = " +1w", ["Thu10:00"] = " 10:00", ["Do.10:00 +1w"] = " 10:00 +1w", ["Thu.+1d"] = " .+1d", ["Thu++1d"] = " ++1d",
     ["Thu-3d"] = " -3d", ["Thu--3d"] = " --3d", ["Thu 10:00+1w"] = " 10:00+1w", ["Do."] = "", ["seg-feira 10:00"] = " 10:00", ["四"] = "", ["Thu"] = "" }) do
-    becomes({ { "see <2026|-01-01 " .. before .. ">", nil, os.date("see <%Y-%m-%d %a") .. tail .. ">" } })
+    becomes({ { "see <" .. YEAR .. "|-01-01 " .. before .. ">", nil, os.date("see <%Y-%m-%d %a") .. tail .. ">" } })
   end
 end)
 

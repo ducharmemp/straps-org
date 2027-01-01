@@ -461,11 +461,11 @@ function _G.model(seed, opt)
     elseif opt.late then
       follow(R(3), b)
     end
-    if R() < 0.2 then for _, s in ipairs(who) do vim.b[s].straps_watch_wakes = 0 end end
+    if R() < 0.2 then for _, s in ipairs(who) do require("straps.loop").note_user_activity(s) end end
   end
   for _, b in ipairs(books) do if b.behind then write_over(b) elseif dirty(b) then enter(b) vim.cmd("silent write!") say("last save") observe("user") end end
   for r in pairs(held) do share.release(who[r]) end
-  settle() for _, s in ipairs(who) do vim.b[s].straps_watch_wakes = 0 end
+  settle() for _, s in ipairs(who) do require("straps.loop").note_user_activity(s) end
   _G.fails = {}
   for r = 1, 3 do share.hold(who[r]) share.release(who[r]) end
   local n0 repeat n0 = #sent vim.wait(50) until #sent == n0 settle()

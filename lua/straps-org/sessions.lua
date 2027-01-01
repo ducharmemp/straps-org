@@ -12,7 +12,7 @@ local NEEDED = {
   ["straps.registry"] = { "define", "define_default", "get", "try_call", "scope_parent", "set_active_scope", "guard_entries", "guards_frozen" },
   ["straps.state"] = { "new_session", "seed_user", "parse", "list_blocks", "last_user_text", "ensure_trailing_user", "session_title",
     "session_dir",    "set_session_title", "set_session_pin", "session_meta_path" },
-  ["straps.loop"] = { "start", "stop", "user_stop", "running", "can_start", "steer" },
+  ["straps.loop"] = { "start", "stop", "user_stop", "running", "can_start", "steer", "user_activity" },
   ["straps.ui"] = { "load_registries", "show_session", "session_label" },
   ["straps.provider"] = { "resolve_provider", "resolve_model", "model_entry" },
   ["straps.provenance"] = { "start" },
@@ -29,7 +29,7 @@ local tell
 local parents, created, refused, prompts = {}, {}, {}, {}
 local guards, results, starts = {}, {}, {}
 local followers, runs, timer = {}, {}, nil
-local busy, around, ends, paused_by = {}, {}, {}, {}
+local busy, around, ends, paused_by, notices = {}, {}, {}, {}, {}
 local CHANGES_TEXT = { edit = true, delete = true, lua = true, define = true, unknown = true }
 
 local function straps(name) return require("straps." .. name) end
@@ -578,6 +578,7 @@ local function connect()
     vim.schedule(function() call_each(ends, session) end)
     if not next(runs) then stop_timer() end
   end)
+  on_event("StrapsSessionClosed", function(session) notices[session] = nil end)
   for _, name in ipairs({ "StrapsBlocked", "StrapsUnblocked" }) do
     on_event(name, function(session) vim.schedule(function() report_wait(session) end) end)
   end
@@ -772,7 +773,7 @@ function M.stop(session)
   if not connected then return end
   local loop = straps("loop")
   if is_session(session) then
-    if loop.running(session) then loop.user_stop(session) else vim.b[session].straps_watch_paused = true end
+    loop.user_stop(session, { quiet = true })
   end
   pause_below(session)
   for _, each in ipairs(M.list()) do
@@ -797,7 +798,16 @@ function M.review(session)
   return true
 end
 
-local function wakes_of(session) return tonumber(vim.b[session].straps_watch_wakes) or 0 end
+local function wakes_of(session)
+  local counted = notices[session]
+  return counted and counted.activity == straps("loop").user_activity(session) and counted.count or 0
+end
+
+M.notices_sent = wakes_of
+
+local function count_wake(session)
+  notices[session] = { count = wakes_of(session) + 1, activity = straps("loop").user_activity(session) }
+end
 
 function M.must_wait(session) return is_session(session) and M.running(session) and wakes_of(session) >= WAKES end
 
@@ -808,19 +818,21 @@ function M.notify(session, text, options)
   local loop, registry = straps("loop"), straps("registry")
   local wakes, is_notice = wakes_of(session), options ~= nil and options.wake ~= nil
   if is_notice and M.must_wait(session) then return nil, "the session got its notices for this run" end
-  if loop.steer(session, text, { quiet = true, source = "harness" }) then
-    if is_notice then vim.b[session].straps_watch_wakes = wakes + 1 end
+  local may_wake = options ~= nil and options.wake == true
+  if loop.steer(session, text, { quiet = true, source = "harness", wake = may_wake }) then
+    if is_notice then count_wake(session) end
     return "steer"
   end
   local wakes_it = options and options.wake and not M.unsent(session) and wakes < WAKES and vim.b[session].straps_watch_paused ~= true
     and loop.can_start(session)
   if not wakes_it then
-    return registry.try_call("fn.session_notify", session, text, { quiet = true, source = "harness" })
+    return registry.try_call("fn.session_notify", session, text, { quiet = true, source = "harness", wake = false })
   end
   local queue = vim.b[session].straps_steering
   queue = type(queue) == "table" and queue or {}
   queue[#queue + 1] = { text = text, source = "harness" }
-  vim.b[session].straps_steering, vim.b[session].straps_watch_wakes = queue, wakes + 1
+  vim.b[session].straps_steering = queue
+  count_wake(session)
   refused[session] = nil
   local before = registry.set_active_scope(session)
   local ok, started = pcall(loop.start, session, { source = "harness" })

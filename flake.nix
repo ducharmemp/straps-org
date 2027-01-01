@@ -16,7 +16,7 @@
         pname = "straps-org";
         version = self.shortRev or self.dirtyShortRev or "dev";
         src = self;
-        nvimSkipModules = [ "straps-org.search_process" "straps-org.pandoc_filter" ];
+        nvimSkipModules = [ "straps-org.pandoc_filter" ];
         meta.description = "Org files in Neovim, drawn as straps, for you and the agents of straps.nvim";
         meta.license = pkgs.lib.licenses.mit;
       };

@@ -2172,11 +2172,11 @@ this exact text, with the same limits as for a block that you run
 (|straps-org-run-limits|): the classifier still checks the text, can still
 refuse it, and still asks about a text that names a control of the editor or
 of the classifier, or that it could not finish checking. With a Straps that
-lacks `pipeline.observe_command_on_confirm`, Straps asks once more for bash after a
-guard waited, or asked in the default review mode. The yes ends with the
-plan. When an agent gets a step, it is told which block runs, and that it must
-not change it. If you accept another check while the session of the step is
-open, that session is not told.
+lacks `pipeline.observe_command_on_confirm`, Straps asks once more for bash
+after a guard waited, or asked in the default review mode. The yes ends with
+the plan. When an agent gets a step, it is told which block runs, and that it
+must not change it. If you accept another check while the session of the step
+is open, that session is not told.
 
 - The block can stand anywhere in the file, and several steps can name it.
   Give it a heading of its own, as above: `<Leader>ovv` writes a result below
@@ -2725,6 +2725,9 @@ Limits of unattended runs~
 - `spawn_wait` and `fanout` stop a child session after 10 minutes, also while
   it waits for your answer. A child does not get what `TOOLS` allow without a
   question.
+- When a child session ends, straps starts the session of the agent again if
+  it is idle. This adds a request, and the next step of a plan waits until
+  that run has ended.
 - The `BUDGET` is counted after each request, so the last one can cross it.
 - A line for cron starts no agents, and on a system without systemd and
   launchd there are no unattended runs. The Mac was not tried.

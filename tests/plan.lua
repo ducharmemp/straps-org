@@ -1375,6 +1375,12 @@ test("no step starts while the session of an earlier step, or a child of it, is 
     N.lua("vim.cmd('cd ' .. folder .. '/other') vim.wait(150)")
     T.eq({ "next, the session of One is working", {} }, { N.lua("return shown_at(...)", id("b")), sent_to(id("b")) })
     N.lua("let_go()")
+    if how == "child" then
+      N.wait("return held[...] ~= nil", session)
+      N.lua("vim.wait(150)")
+      T.eq({ "next, the session of One is working", {} }, { N.lua("return shown_at(...)", id("b")), sent_to(id("b")) })
+      N.lua("let_go()")
+    end
     N.started(id("b"))
   end
 end)

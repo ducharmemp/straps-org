@@ -15,7 +15,7 @@ local uris = require("straps-org.uri")
 local M = {}
 local api, fn = vim.api, vim.fn
 local MOST_STORED = 20
-local SEARCH_TIME, LOAD_TIME = 1000, 10000
+local SEARCH_TIME, TEXT_SEARCH_TIME = 1000, 10000
 
 M.stored = {}
 
@@ -62,23 +62,24 @@ function M.written(target, description)
   return description ~= "" and ("[[%s][%s]]"):format(target, description) or ("[[%s]]"):format(target)
 end
 
-local function vim_search(pattern, shown)
-  local script = api.nvim_get_runtime_file("lua/straps-org/search_process.lua", false)[1]
-  local input = vim.mpack.encode({ pattern = pattern, lines = api.nvim_buf_get_lines(0, 0, -1, false), ignorecase = vim.o.ignorecase,
-    smartcase = vim.o.smartcase, options = { iskeyword = vim.bo.iskeyword, tabstop = vim.bo.tabstop } })
-  local output, result = "", nil
-  local process = vim.system({ vim.v.progpath, "--headless", "-u", "NONE", "-i", "NONE", "-n", "-l", script },
-    { stdin = input, stdout = function(_, data) output = output .. (data or "") end }, function(ended) result = ended end)
-  vim.wait(LOAD_TIME, function() return output ~= "" or result ~= nil end, 5, true)
-  vim.wait(output ~= "" and SEARCH_TIME or 0, function() return result ~= nil end, 5, true)
-  if not result then
-    process:kill(9)
-    return nil, "the search for " .. shown .. " took too long"
-  end
-  local ok, found = pcall(vim.mpack.decode, output:sub(2))
-  if result.code ~= 0 or not ok then return nil, "the search for " .. shown .. " stopped with an error" end
-  if not found then return nil, "the pattern " .. shown .. " is not valid" end
+local function from_top(pattern, limit)
+  local view = fn.winsaveview()
+  fn.cursor(1, 1)
+  local ok, found = pcall(fn.searchpos, pattern, "cnW", 0, limit)
+  fn.winrestview(view)
+  return ok and found or nil
+end
+
+local function place(found)
   if found[1] > 0 then return { row = found[1] - 1, col = found[2] - 1 } end
+end
+
+local function vim_search(pattern, shown)
+  local started = vim.uv.hrtime()
+  local found = pattern ~= "" and from_top(pattern, SEARCH_TIME)
+  if not found then return nil, "the pattern " .. shown .. " is not valid" end
+  if found[1] == 0 and (vim.uv.hrtime() - started) / 1e6 >= SEARCH_TIME then return nil, "the search for " .. shown .. " took too long" end
+  return place(found)
 end
 
 local function text_place(search)
@@ -86,11 +87,8 @@ local function text_place(search)
   if pattern then return vim_search(pattern, search) end
   local wanted = search:gsub("^[*#]", "")
   local words = vim.tbl_map(function(word) return "\\V" .. fn.escape(word, "\\") .. "\\m" end, vim.split(vim.trim(wanted), "%s+"))
-  local view = fn.winsaveview()
-  fn.cursor(1, 1)
-  local found = fn.searchpos("\\c" .. table.concat(words, "\\_s\\+"), "cnW", 0, LOAD_TIME)
-  fn.winrestview(view)
-  if found[1] > 0 then return { row = found[1] - 1, col = found[2] - 1 } end
+  local found = from_top("\\c" .. table.concat(words, "\\_s\\+"), TEXT_SEARCH_TIME)
+  return found and place(found)
 end
 
 local function in_file(path, target)

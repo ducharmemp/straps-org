@@ -856,7 +856,20 @@ test("a message by the user or a new run gives a session its notices again", fun
   T.eq({ { "steer", "steer", "steer", "steer", "steer", "waits" }, true, "steer", "the session got its notices for this run", { false, "steer" }, false }, out)
 end)
 
-test("a stop by the user keeps notices from starting any descendant until it gets a message or the parent runs again", function()
+test("a closed session loses its count of notices", function()
+  local out = child.lua([=[
+    local session = sessions.create({})
+    sessions.notify(session, "[straps] one", { wake = true })
+    settle(session)
+    local before = sessions.notices_sent(session)
+    vim.cmd("bdelete! " .. session)
+    vim.wait(50)
+    return { before, sessions.notices_sent(session) }
+  ]=])
+  T.eq({ 1, 0 }, out)
+end)
+
+test("a stop by the user keeps notices from starting descendants until a message to or above them, or a new run of the parent", function()
   local out = child.lua([=[
     local parent = sessions.create({})
     local one = child_of(parent, "a")
@@ -878,7 +891,7 @@ test("a stop by the user keeps notices from starting any descendant until it get
     local third = paused()
     return { first, how, #requests - before, second, third }
   ]=])
-  T.eq({ { true, true, true, true, false }, "append", 1, { true, false, true, true, false }, { false, false, false, false, false } }, out)
+  T.eq({ { true, true, true, true, false }, "append", 1, { true, false, false, true, false }, { false, false, false, false, false } }, out)
 end)
 
 test("a stop of an idle parent pauses its idle children too", function()
