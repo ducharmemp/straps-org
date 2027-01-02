@@ -684,6 +684,7 @@ function M.missing_key(session)
   local _, name = M.model(session)
   local providers, registry = straps("provider"), straps("registry")
   local slot = name and providers.provider_slot(name)
+  if slot and slot.cli then return name .. " does not support unattended runs" end
   if not slot or not slot.key_required then return nil end
   local functions = { "fn.provider", "fn.provider_" .. name, slot.key_fn, name == "anthropic" and "fn.anthropic_messages" or nil }
   for _, each in ipairs(functions) do

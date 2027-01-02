@@ -429,6 +429,13 @@ T.test("the result names the budget, the budget used by a child, and the failure
   lacks(R.get("org/a.org"), ":AGENT:")
 end)
 
+T.test("Claude Code cannot start an unattended run", function()
+  local R = approved("{ before = function() require('straps').config.provider = 'claudecode' end, replies = { " .. finishes() .. " } }")
+  R.go()
+  T.eq(0, #R.lines("requests"))
+  has(R.saved().reports[1].texts[1], "It did not start: claudecode does not support unattended runs")
+end)
+
 T.test("without a key for the provider nothing starts and the date is not used up", function()
   local control = "{ before = function() local usual, missing = registry.is_default, sessions.missing_key "
     .. "sessions.missing_key = function(session) registry.is_default = function(name) return name ~= '%s' end "
